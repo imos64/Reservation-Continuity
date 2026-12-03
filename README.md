@@ -1,6 +1,6 @@
 # Reservation Continuity
 
-Reservation Continuity is a self-hosted reservation system maintained by [Imos](https://github.com/imos64). Its first use case is booking a workshop seat. The same capacity model applies to classes and guided tours.
+Reservation Continuity is an open-source, self-hosted reservation system maintained by [Imos](https://github.com/imos64). Its first use case is booking a workshop seat. The same capacity model applies to classes and guided tours.
 
 When two people request the last seat and a worker restarts mid-booking, each person should be able to reopen their original receipt and see what happened. Only one receipt can say **Confirmed**. An operator can trace both decisions without changing either booking.
 
@@ -87,3 +87,7 @@ Expose admission rate and latency, replay and conflict counts, queue depth, olde
 ## Project ownership and participation
 
 Imos owns and maintains this independent project. The first design reviews focus on the last-seat race, recovering a receipt after a lost response, and safe database failover. To propose a change, describe the booking scenario, the outcome a participant should see, and a test that would demonstrate it. [Open a project issue](https://github.com/imos64/Reservation-Continuity/issues)
+
+## License
+
+Copyright 2026 Imos. Reservation Continuity is licensed under the [Apache License, Version 2.0](LICENSE).

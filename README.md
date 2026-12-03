@@ -1,0 +1,89 @@
+# Reservation Continuity
+
+Reservation Continuity is a self-hosted reservation system maintained by [Imos](https://github.com/imos64). Its first use case is booking a workshop seat. The same capacity model applies to classes and guided tours.
+
+When two people request the last seat and a worker restarts mid-booking, each person should be able to reopen their original receipt and see what happened. Only one receipt can say **Confirmed**. An operator can trace both decisions without changing either booking.
+
+**Project status.** Architecture and API design. The first implementation milestone is a working booking flow from the browser through PostgreSQL, including recovery after a lost response. The services, cluster manifests, and verification scenarios below describe the planned implementation.
+
+## User experience
+
+The React and TypeScript participant interface lists sessions, shows the most recently observed availability, and explains that a seat is allocated when the receipt becomes **Confirmed**. Before submitting, the browser saves an idempotency key for that signed-in participant and selection. Double-clicks and retries reuse it. A lost response presents **Check my request** and retries the original submission. **My reservations** recovers receipts on another device. The receipt shows the session, receipt ID, acceptance time, and current state (**Pending**, **Confirmed**, or **Sold out**).
+
+The operator interface shows pending count, age of the oldest pending request, jobs in backoff, and worker activity. Opening a receipt displays timestamped admission, allocation, and recovery events. An authorized operator can bring forward a pending job's next attempt after fixing its cause. Operators cannot award seats or edit a terminal outcome through this interface.
+
+## Services
+
+```mermaid
+flowchart TD
+    Browser["Participant or operator browser"] --> Ingress["HTTPS ingress"]
+    Ingress -->|Web assets| Web["React and TypeScript UI"]
+    Ingress -->|/v1| API["Go reservation API"]
+    API --> Writer["PostgreSQL read/write Service"]
+    Worker["Go allocation and recovery workers"] --> Writer
+    Writer --> DB[("PostgreSQL primary")]
+    DB -->|WAL| StandbyA[("Standby in second zone")]
+    DB -->|WAL| StandbyB[("Standby in third zone")]
+```
+
+The API authenticates callers, admits requests, and serves receipts. Independent worker processes allocate inventory. PostgreSQL stores both the queue and its outcomes, so admitting work and recording the recovery information require a single database transaction. The browser polls the receipt through the API. Neither browser connectivity nor message delivery participates in allocation.
+
+## HTTP contract
+
+All application routes are under `/v1`. The API derives participant identity from a verified session. The operator routes also require an operator role. Identifiers in paths or request bodies never establish ownership.
+
+| Method and path | Caller | Behavior |
+| --- | --- | --- |
+| `GET /v1/sessions` | Participant | Return sessions, capacity, and observed remaining seats. |
+| `POST /v1/requests` | Participant | Body `{"session_id":"workshop-42"}` and required `Idempotency-Key`. After durable admission, return `202`, a receipt, and its `Location`. |
+| `GET /v1/requests` | Participant | List the signed-in participant's receipts. |
+| `GET /v1/requests/{id}` | Participant | Return the caller's receipt and current state with `200`. An unknown or unowned receipt returns `404`. |
+| `GET /v1/operator/requests` | Operator | Filter and page receipts by session, state, or age. |
+| `GET /v1/operator/requests/{id}` | Operator | Return the receipt, job status, and event timeline. |
+| `POST /v1/operator/requests/{id}/retry` | Operator | Reschedule the existing pending job and record the operator action. Return `200` or `409` if already terminal. |
+
+A replay with the same identity, key, and normalized body resolves to the same receipt. It returns `202` while pending and `200` after allocation. A changed body with the same key returns `409`. A second key for the same participant and session returns `409` with the existing receipt location. Missing keys or malformed bodies return `400`, unknown sessions return `404`, missing authentication returns `401`, and insufficient operator privileges return `403`. A completed **Sold out** decision is a successful receipt lookup.
+
+If the API cannot establish a durable result, it returns `503` with retry guidance when the connection permits. A connection loss during commit also leaves the client uncertain. Either case calls for retrying the **same** key. The API never converts an uncertain database outcome into a definitive rejection or issues a new receipt to resolve it.
+
+## Storage model
+
+| Table | Fields and constraints |
+| --- | --- |
+| `sessions` | Primary key `id`, title, start time, fixed `capacity`, `remaining`. Initialize remaining to capacity. Enforce `0 <= remaining <= capacity`. |
+| `requests` | Primary key `id`, session FK, participant identity, idempotency key, canonical payload hash, state, acceptance and decision timestamps, and internal acknowledgment counter. Unique on `(participant_id, idempotency_key)` and `(participant_id, session_id)`. Terminal decisions are immutable. |
+| `allocation_jobs` | One row per pending receipt. Primary key and FK `request_id`, next attempt time, failure count, and last error category. Index due time and request ID. |
+| `request_events` | Event ID, request FK, event type, time, actor, and diagnostic category. Timeline entries commit with the state transitions they describe. |
+
+**Admission.** Create the pending receipt, due job, and admission event in one transaction. Unique constraints serialize concurrent inserts. On a conflict, resolve the existing row by participant and key, then by participant and session. Only issue a receipt after the write's synchronous commit succeeds. An uncertain commit is reconciled on the eligible primary. A replay that needs a fresh durability acknowledgment performs a WAL-generating update to the receipt's internal acknowledgment metadata and waits for synchronous commit before replying.
+
+**Allocation.** In one short transaction, a worker selects one due job with `FOR UPDATE SKIP LOCKED`, checks its receipt, and runs a guarded inventory update for that session (`remaining > 0`). If a row changes, mark the receipt confirmed. If there is no remaining seat, mark it sold out. Append the decision event, delete the job, and commit. Competing updates serialize on the session row. A crash before commit rolls back all changes and releases the job lock. A crash after commit leaves a terminal receipt and no allocation job. Schedule backoff for transient failures only while the pending job still exists. Workers resume due jobs at startup.
+
+With fixed session capacity, **remaining + confirmed receipts = capacity**. Even when many participants contend for the last seat, at most one can acquire it. The queue allows concurrent workers and makes no promise about arrival order.
+
+If notifications are added, the allocation transaction will also insert an outbox row with a stable event ID. A separate dispatcher will deliver at least once, retry unacknowledged sends, and pass the same event ID on every retry. Consumer deduplication is required for a single visible notification. The receipt remains authoritative.
+
+## Deployment and database recovery
+
+- **Application.** Kubernetes Deployments run the web server, Go API, and workers independently. An Ingress terminates TLS and routes the web UI and same-origin API through separate ClusterIP Services. Workers poll PostgreSQL and need no public endpoint. Run multiple API and worker replicas with topology spread and disruption budgets. Use separate application identities with scoped database privileges.
+- **Database.** Use a CloudNativePG cluster with one primary and two standbys, each in a distinct availability zone on its own persistent volume. Require zone anti-affinity and zone-compatible volume provisioning. Use the operator's read/write Service for receipt reads and mutations. After failover, discard broken connections and reconnect through the same Service.
+- **Commit and failover policy.** Acknowledging a booking requires a durable write-ahead log (WAL) flush on the primary and at least one standby. Use PostgreSQL `synchronous_commit=on`. Under `spec.postgresql.synchronous`, set `method: any`, `number: 1`, `dataDurability: required`, and `failoverQuorum: true`. CloudNativePG 1.31 documents failover quorum as experimental. Rehearse primary loss and quorum loss against the pinned operator release. Fence the former primary before restoring writes. If the operator cannot establish a safe promotion or the primary lacks a synchronous standby, new acknowledgments wait. [Replication](https://cloudnative-pg.io/docs/1.31/replication/) · [Failover quorum](https://cloudnative-pg.io/docs/1.31/failover/)
+- **Graceful shutdown.** On termination, fail readiness and stop taking new requests or jobs. Give active transactions a bounded drain period. Close connections when the period expires and reconcile uncertain commits by key or job ID. Liveness measures process health separately from database readiness so a database outage does not trigger a restart loop.
+- **Disaster recovery.** Archive WAL and take regular base backups in object storage outside the cluster and its volume failure domain. Practice point-in-time recovery into an isolated cluster. Record the last recoverable timestamp, measured restore time, and inventory reconciliation result. A restore from backup has its own recovery point and may need reconciliation against previously issued receipts before accepting traffic. [CloudNativePG recovery](https://cloudnative-pg.io/docs/1.31/recovery/)
+
+## Operations and verification
+
+Expose admission rate and latency, replay and conflict counts, queue depth, oldest due age, terminal outcome counts, and worker retry counts. Correlate API and worker logs by receipt and trace ID. Keep participant identifiers and receipt IDs out of metric labels. Alert on a growing overdue queue, an inventory invariant violation, prolonged absence of an eligible synchronous standby, or stale WAL archives. Check replication and backup state alongside application symptoms before resuming writes.
+
+| Planned run target | What it must demonstrate |
+| --- | --- |
+| Local development | Serve the UI and API, start a worker, and use disposable PostgreSQL. With dependencies and images cached, a developer can exercise admission, allocation, and retry without a cluster or external broker. |
+| Database integration | Race two participants for one seat. Exactly one receipt confirms, the other reaches sold out, and remaining is zero. Concurrent same-key retries create one receipt. Changed payloads and second keys produce the documented conflicts. |
+| Recovery integration | Drop an HTTP response after commit. Retry the same key and obtain the original receipt. Terminate the worker immediately before and after allocation commit and check inventory, event history, and job count. |
+| Browser acceptance | Submit, refresh while pending, recover a receipt on another device, and see the correct outcome. Verify an unrelated participant cannot read it or access operator controls. |
+| Three-zone Kubernetes rehearsal | Remove the primary under load, observe safe promotion, and reconcile every acknowledged receipt. Isolate the quorum, verify acknowledgment pauses, restore connectivity, and record time to resumed processing. |
+| Backup rehearsal | Restore into an isolated environment at a selected recovery point, check its receipts and inventory, and report measured data loss and restore time. |
+
+## Project ownership and participation
+
+Imos owns and maintains this independent project. The first design reviews focus on the last-seat race, recovering a receipt after a lost response, and safe database failover. To propose a change, describe the booking scenario, the outcome a participant should see, and a test that would demonstrate it. [Open a project issue](https://github.com/imos64/Reservation-Continuity/issues)

@@ -4,7 +4,7 @@ Reservation Continuity is an open-source, self-hosted reservation system maintai
 
 When two people request the last seat and a worker restarts mid-booking, each person should be able to reopen their original receipt and see what happened. Only one receipt can say **Confirmed**. An operator can trace both decisions without changing either booking.
 
-**Project status.** Architecture and API design. The first implementation milestone is a working booking flow from the browser through PostgreSQL, including recovery after a lost response. The services, cluster manifests, and verification scenarios below describe the planned implementation.
+**Project status.** The PostgreSQL schema and one-seat workshop fixture are available for local development. The next milestone is a working browser-to-database booking flow, including recovery after a lost response. The API, worker, UI, and cluster diagrams below describe the planned system. [Set up the development database](docs/local-development.md)
 
 [Documentation index](docs/README.md)
 

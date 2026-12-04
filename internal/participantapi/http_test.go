@@ -26,6 +26,9 @@ type fakeStore struct {
 	digests        [][32]byte
 	readOwners     []string
 	readReceiptIDs []string
+	admission      Receipt
+	admitErr       error
+	admitCalls     []admissionCall
 }
 
 func (s *fakeStore) ResolveParticipant(_ context.Context, digest [32]byte) (string, error) {

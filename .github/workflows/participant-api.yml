@@ -36,7 +36,7 @@ jobs:
           RC_TEST_DATABASE_URL: postgres://postgres:postgres-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
         run: |
           psql -X --dbname="$RC_TEST_DATABASE_URL" --file=tests/foundation.sql
-          go test -tags=integration -count=1 -v ./tests -run '^TestParticipantAPI$'
+          go test -tags=integration -count=1 -v ./tests
       - name: Exercise the session issuer and running API
         env:
           PGHOST: 127.0.0.1
@@ -57,3 +57,10 @@ jobs:
           curl --silent --show-error --fail --retry 15 --retry-connrefused --retry-delay 1 \
             --cookie "$cookie" "$endpoint" | jq -e 'any(.[]; .id == "workshop-42" and .remaining == 1)'
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$endpoint")" = 401
+          book() {
+            curl --silent --show-error --fail --cookie "$cookie" \
+              -H 'Content-Type: application/json' -H 'Idempotency-Key: smoke-booking' \
+              --data '{"session_id":"workshop-42"}' "http://$RC_HTTP_ADDR/v1/requests"
+          }
+          receipt_id="$(book | jq -er 'select(.state == "pending") | .id')"
+          book | jq -e --arg id "$receipt_id" '.id == $id and .state == "pending"'

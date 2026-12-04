@@ -66,6 +66,35 @@ curl --cookie "$rc_cookie" "$api/requests"
 curl -i --cookie "$rc_cookie" "$api/requests/00000000-0000-0000-0000-000000000000"
 ```
 
+## Submit a booking and recover its receipt
+
+Use the same shell and `rc_session` cookie. Keep one request key for this participant's booking attempt. The example sends the same workshop and key twice so you can compare the receipts.
+
+```sh
+key=local-pottery-booking-1
+workshop='{"session_id":"workshop-42"}'
+
+submit_booking() {
+  curl -sS -i --cookie "$rc_cookie" \
+    -H 'Content-Type: application/json' -H "Idempotency-Key: $1" \
+    --data "$2" "$api/requests"
+}
+
+submit_booking "$key" "$workshop"
+submit_booking "$key" "$workshop"
+curl -sS --cookie "$rc_cookie" "$api/requests"
+```
+
+On a fresh database the first call returns `202 Accepted`, a receipt with `state` set to `pending`, and a `Location` header of the form `/v1/requests/{id}`. If that response is lost, the second call recovers the same receipt ID and location. The receipt list contains one booking. Admission leaves the seat available until allocation. A replay returns `202` while pending and `200` once the receipt is `confirmed` or `sold_out`. The allocation worker is planned, so the local submission stays pending.
+
+With the original booking in place, these examples exercise the conflict and missing-workshop responses.
+
+```sh
+submit_booking "$key" '{"session_id":"another-workshop"}'       # 409, same key with changed intent
+submit_booking local-pottery-booking-2 "$workshop"             # 409, existing receipt location
+submit_booking local-missing-1 '{"session_id":"no-such-id"}'  # 404, new key for an unknown workshop
+```
+
 ## Test the participant API
 
 Run `go test ./...` for the unit tests. The PostgreSQL integration test uses a disposable server listening on `localhost` or a loopback IP address over TCP. Put `psql` on `PATH` and set `RC_TEST_DATABASE_URL` to the maintenance database on that server. Its role needs `CREATEDB` so the test can create and remove a fresh database. Adjust the port and role for your local server.
@@ -73,9 +102,12 @@ Run `go test ./...` for the unit tests. The PostgreSQL integration test uses a d
 ```sh
 export RC_TEST_DATABASE_URL='postgresql://127.0.0.1:5432/postgres?sslmode=disable'
 go test -tags=integration -count=1 -v ./tests -run '^TestParticipantAPI$'
+go test -tags=integration -count=1 -v ./tests -run '^TestBookingAdmission$'
 ```
 
 The receipt privacy checks use two synthetic participants. They verify that the owner can list and fetch a receipt, the other participant cannot see it in their list, and fetching its ID returns the same `404` as an unknown ID. The API determines ownership from the verified session cookie and ignores caller-supplied identity headers.
+
+The booking checks exercise admission, rollback, both kinds of conflict, and replay before and after a receipt reaches a terminal state. To run the complete PostgreSQL integration suite as CI does, use `go test -tags=integration -count=1 -v ./tests`.
 
 ## Run the database smoke test
 

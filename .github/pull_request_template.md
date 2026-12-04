@@ -17,6 +17,8 @@ flowchart LR
 
 **Scope** — <!-- State what ships in this PR and link any follow-up work. -->
 
+<!-- When adding a package under a grouping directory, add or update its parent README with a link and a one-line description. -->
+
 ## Verification
 
 <!-- Give the exact command or CI run, environment and observed result. Include the failure or recovery case when it matters. Identify anything still unverified. -->

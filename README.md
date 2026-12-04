@@ -4,7 +4,7 @@ Reservation Continuity is an open-source, self-hosted reservation system maintai
 
 When two people request the last seat and a worker restarts mid-booking, each person should be able to reopen their original receipt and see what happened. Only one receipt can say **Confirmed**. An operator can trace both decisions without changing either booking.
 
-**Project status.** The Go API serves workshop availability and participant-owned receipts from a local PostgreSQL database. The development fixture includes a one-seat workshop and two synthetic participants. Booking submission, the allocation worker, the React UI, and the three-node Kubernetes deployment with PostgreSQL failover are planned. [Run the participant API locally](docs/local-development.md#run-the-participant-api)
+**Project status.** Participants can check workshop availability, submit a booking, and recover the original receipt by retrying with the same key. The Go API records the pending receipt, allocation job, and admission event together in PostgreSQL. Bookings stay pending in the local setup. The allocation worker, React UI, and three-node Kubernetes deployment with PostgreSQL failover are planned. [Try a booking and recover its receipt](docs/local-development.md#submit-a-booking-and-recover-its-receipt)
 
 [Documentation index](docs/README.md)
 
@@ -52,28 +52,32 @@ The operator interface shows pending count, age of the oldest pending request, j
 
 ## HTTP contract
 
-### Available participant reads
+### Available participant routes
 
 The API verifies the `rc_session` cookie and derives the participant identity from its database record. A missing, invalid, or expired session returns `401`. Caller-supplied identity headers do not grant access. A trusted local command issues one-hour sessions for development. [Local session setup](docs/local-development.md#run-the-participant-api)
 
 | Method and path | Caller | Behavior |
 | --- | --- | --- |
 | `GET /v1/sessions` | Participant | Return sessions, capacity, and observed remaining seats. |
+| `POST /v1/requests` | Participant | Send `{"session_id":"workshop-42"}` with an `Idempotency-Key`. After commit, return `202`, the pending receipt, and `Location: /v1/requests/{id}`. |
 | `GET /v1/requests` | Participant | List the signed-in participant's receipts. |
 | `GET /v1/requests/{id}` | Participant | Return the caller's receipt and current state with `200`. An unknown or unowned receipt returns `404`. |
 
-### Planned booking and operator routes
+Send one nonblank `Idempotency-Key` containing up to 255 printable ASCII characters. The UTF-8 JSON body can be up to 8 KiB and must contain exactly one field, `session_id`, with a nonblank string value. An invalid key or body returns `400`.
+
+A replay from the same participant with the same key and decoded `session_id` returns the original receipt and its location. The status is `202` while pending and `200` once the receipt is confirmed or sold out. Reusing a key for a different workshop returns `409`. A second key for the same participant and workshop returns `409` with the existing receipt location. A new booking for an unknown workshop returns `404`.
+
+If the reply is lost, retry with the original key and workshop. The first transaction may already have committed. A `503` response includes `Retry-After`. Once the database is available, a matching retry recovers the original receipt if the first transaction committed, or creates it if the transaction rolled back.
+
+### Planned operator routes
 
 | Method and path | Caller | Behavior |
 | --- | --- | --- |
-| `POST /v1/requests` | Participant | Body `{"session_id":"workshop-42"}` and required `Idempotency-Key`. After durable admission, return `202`, a receipt, and its `Location`. |
 | `GET /v1/operator/requests` | Operator | Filter and page receipts by session, state, or age. |
 | `GET /v1/operator/requests/{id}` | Operator | Return the receipt, job status, and event timeline. |
 | `POST /v1/operator/requests/{id}/retry` | Operator | Reschedule the existing pending job and record the operator action. Return `200` or `409` if already terminal. |
 
-A replay with the same identity, key, and normalized body resolves to the same receipt. It returns `202` while pending and `200` after allocation. A changed body with the same key returns `409`. A second key for the same participant and session returns `409` with the existing receipt location. Missing keys or malformed bodies return `400`, unknown sessions return `404`, missing authentication returns `401`, and insufficient operator privileges return `403`. A completed **Sold out** decision is a successful receipt lookup.
-
-If the API cannot establish a durable result, it returns `503` with retry guidance when the connection permits. A connection loss during commit also leaves the client uncertain. Either case calls for retrying the **same** key. The API never converts an uncertain database outcome into a definitive rejection or issues a new receipt to resolve it.
+These routes require operator privileges and return `403` for an authenticated participant without that role.
 
 ## Storage model
 
@@ -96,7 +100,7 @@ If notifications are added, the allocation transaction will also insert an outbo
 
 - **Application.** Kubernetes Deployments run the web server, Go API, and workers independently. Run ingress-controller replicas on separate nodes behind a redundant entry point. Route `/` to the `reservation-web` ClusterIP Service and `/v1` to `reservation-api`. Give the Kubernetes API its own highly available endpoint. Workers poll PostgreSQL and need no public endpoint. Apply topology spread and disruption budgets to application replicas. Permit the application and database pods to schedule on these control-plane nodes, and reserve resources for etcd and the control plane. Use separate application identities with scoped database privileges.
 - **Database.** Use a CloudNativePG cluster with one primary and two standbys, each in a distinct availability zone on its own persistent volume. Require zone anti-affinity and zone-compatible volume provisioning. Use the operator's read/write Service for receipt reads and mutations. After failover, discard broken connections and reconnect through the same Service.
-- **Commit and failover policy.** Acknowledging a booking requires a durable write-ahead log (WAL) flush on the primary and at least one standby. Use PostgreSQL `synchronous_commit=on`. Under `spec.postgresql.synchronous`, set `method: any`, `number: 1`, `dataDurability: required`, and `failoverQuorum: true`. CloudNativePG 1.31 documents failover quorum as experimental. Rehearse primary loss and quorum loss against the pinned operator release. Fence the former primary before restoring writes. If the operator cannot establish a safe promotion or the primary lacks a synchronous standby, new acknowledgments wait. [Replication](https://cloudnative-pg.io/docs/1.31/replication/) � [Failover quorum](https://cloudnative-pg.io/docs/1.31/failover/)
+- **Commit and failover policy.** Acknowledging a booking requires a durable write-ahead log (WAL) flush on the primary and at least one standby. Use PostgreSQL `synchronous_commit=on`. Under `spec.postgresql.synchronous`, set `method: any`, `number: 1`, `dataDurability: required`, and `failoverQuorum: true`. CloudNativePG 1.31 documents failover quorum as experimental. Rehearse primary loss and quorum loss against the pinned operator release. Fence the former primary before restoring writes. If the operator cannot establish a safe promotion or the primary lacks a synchronous standby, new acknowledgments wait. [Replication](https://cloudnative-pg.io/docs/1.31/replication/) · [Failover quorum](https://cloudnative-pg.io/docs/1.31/failover/)
 - **Graceful shutdown.** On termination, fail readiness and stop taking new requests or jobs. Give active transactions a bounded drain period. Close connections when the period expires and reconcile uncertain commits by key or job ID. Liveness measures process health separately from database readiness so a database outage does not trigger a restart loop.
 - **Disaster recovery.** Archive WAL and take regular base backups in object storage outside the cluster and its volume failure domain. Practice point-in-time recovery into an isolated cluster. Record the last recoverable timestamp, measured restore time, and inventory reconciliation result. A restore from backup has its own recovery point and may need reconciliation against previously issued receipts before accepting traffic. [CloudNativePG recovery](https://cloudnative-pg.io/docs/1.31/recovery/)
 

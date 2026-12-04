@@ -9,8 +9,11 @@ import (
 	"time"
 )
 
-// ErrNotFound covers an unknown or expired credential and a receipt the caller cannot see.
+// ErrNotFound covers unknown sessions and receipts the caller cannot see.
 var ErrNotFound = errors.New("not found")
+
+// ErrBookingConflict means the participant reused a key or has already requested this workshop.
+var ErrBookingConflict = errors.New("booking conflict")
 
 type Session struct {
 	ID        string    `json:"id"`
@@ -33,9 +36,10 @@ type Store interface {
 	ListSessions(ctx context.Context) ([]Session, error)
 	ListReceipts(ctx context.Context, participantID string) ([]Receipt, error)
 	GetReceipt(ctx context.Context, participantID, receiptID string) (Receipt, error)
+	Admit(ctx context.Context, participantID, key, sessionID string) (Receipt, error)
 }
 
-// NewHandler serves the participant-facing reservation read API.
+// NewHandler serves the participant-facing reservation API.
 func NewHandler(store Store) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -45,8 +49,13 @@ func NewHandler(store Store) http.Handler {
 			writeError(w, http.StatusNotFound, "not found")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
+		booking := r.Method == http.MethodPost && path == "/v1/requests"
+		if !booking && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			allowed := "GET, HEAD"
+			if path == "/v1/requests" {
+				allowed += ", POST"
+			}
+			w.Header().Set("Allow", allowed)
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
@@ -63,6 +72,10 @@ func NewHandler(store Store) http.Handler {
 			return
 		}
 
+		if booking {
+			admitBooking(ctx, w, r, store, participantID)
+			return
+		}
 		switch path {
 		case "/v1/sessions":
 			sessions, err := store.ListSessions(ctx)

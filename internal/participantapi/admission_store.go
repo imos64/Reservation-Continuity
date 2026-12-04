@@ -67,8 +67,8 @@ func (s *PostgresStore) Admit(ctx context.Context, participantID, key, sessionID
 }
 
 func commitAdmission(ctx context.Context, conn *sql.Conn, tx *sql.Tx) error {
-	// PostgreSQL can send a warning and a successful COMMIT tag when a timeout
-	// or administrator cancels the replication wait after the local commit.
+	// PostgreSQL can send a warning and a successful COMMIT tag when the
+	// replication wait is canceled after the local commit.
 	// Ensure the driver receives warnings even if this role normally hides them.
 	const enableWarnings = `SELECT set_config('client_min_messages', 'warning', true)
 		WHERE current_setting('client_min_messages') = 'error'`

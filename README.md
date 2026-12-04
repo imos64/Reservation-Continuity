@@ -6,6 +6,8 @@ When two people request the last seat and a worker restarts mid-booking, each pe
 
 **Project status.** Architecture and API design. The first implementation milestone is a working booking flow from the browser through PostgreSQL, including recovery after a lost response. The services, cluster manifests, and verification scenarios below describe the planned implementation.
 
+[Documentation index](docs/README.md)
+
 ## Architecture
 
 ### Connected system architecture

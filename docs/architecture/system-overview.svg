@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1684" height="858" viewBox="0 0 1684 858" role="img" aria-labelledby="title desc">
+<title id="title">Reservation Continuity connected system architecture</title>
+<desc id="desc">Participant and operator browsers reach replicated ingress in a three-node Kubernetes cluster. The web Service serves the React UI. The API and independent allocation workers connect through the writer Service to the PostgreSQL primary on node 1. Nodes 2 and 3 receive WAL on individual volumes. The CloudNativePG operator watches the Kubernetes API, promotes an eligible standby, and retargets the writer. Monitoring collects application and database signals. Archived WAL and backups go to independent object storage for isolated restore. A future dispatcher can poll an outbox for optional notifications.</desc>
+<defs>
+  <marker id="http-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1L9 5L0 9Z" fill="#245997"/></marker>
+  <marker id="sql-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1L9 5L0 9Z" fill="#076e67"/></marker>
+  <marker id="control-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1L9 5L0 9Z" fill="#71518d"/></marker>
+  <marker id="observe-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1L9 5L0 9Z" fill="#97600e"/></marker>
+  <marker id="futureline-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1L9 5L0 9Z" fill="#647587"/></marker>
+<style>
+ text {font-family: "Segoe UI", Arial, sans-serif; fill:#172f43}
+ .title {font-size:34px;font-weight:700}
+ .intro {font-size:19px;fill:#435b6d}
+ .cluster {fill:#f8fbfd;stroke:#698497;stroke-width:2}
+ .dbgroup {fill:#f2f9f7;stroke:#8db3ab;stroke-width:1.5}
+ .group {font-size:24px;font-weight:700}
+ .dbtitle {font-size:21px;font-weight:700;fill:#075f58}
+ .header {font-size:21px;font-weight:650} .service {font-size:19px;font-weight:700}
+ .body {font-size:18px} .sub {font-size:16.5px;fill:#435b6d}
+ .edge {font-size:16px;font-weight:600;fill:#334e61;paint-order:stroke;stroke:#fff;stroke-width:5px;stroke-linejoin:round}
+ .legend {font-size:17px;fill:#344e60}
+ .box {stroke-width:1.5} .app {fill:#edf4fb;stroke:#90acc7}
+ .client,.external {fill:white;stroke:#a5b6c1} .db {fill:#e1f3ee;stroke:#79a99e}
+ .ops {fill:#f4f1f7;stroke:#b3a4bd} .future {fill:#fcfcfd;stroke:#8d9ca9;stroke-dasharray:5 4}
+ .wire {fill:none;stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round}
+ .http {stroke:#245997} .sql {stroke:#076e67}
+ .observe {stroke:#97600e;stroke-dasharray:2 5}
+ .control {stroke:#71518d;stroke-dasharray:8 5} .futureline {stroke:#647587;stroke-dasharray:4 5}
+</style>
+</defs>
+<rect width="1684" height="858" fill="white"/>
+<text x="20" y="43" class="title">Reservation Continuity</text>
+<text x="21" y="73" class="intro">Connected system architecture  ·  proposed self-hosted deployment</text>
+<rect x="230" y="96" width="1176" height="704" rx="13" class="cluster"/>
+<text x="255" y="134" class="group">Kubernetes cluster</text>
+<text x="480" y="133" class="intro">3 schedulable nodes  ·  3 availability zones</text>
+<rect x="1053" y="150" width="329" height="392" rx="9" class="dbgroup"/>
+<text x="1071" y="177" class="dbtitle">Nodes &amp; PostgreSQL HA</text>
+<path d="M201 326H264" class="wire http" marker-end="url(#http-arrow)"/>
+<path d="M446 302H471V208H516" class="wire http" marker-end="url(#http-arrow)"/>
+<path d="M446 345H516" class="wire http" marker-end="url(#http-arrow)"/>
+<path d="M766 332H823" class="wire sql" marker-end="url(#sql-arrow)"/>
+<path d="M766 471H790V371H823" class="wire sql" marker-end="url(#sql-arrow)"/>
+<path d="M1017 329H1034V209H1135" class="wire sql" marker-end="url(#sql-arrow)"/>
+<path d="M1135 239H1081V339H1135" class="wire sql" marker-end="url(#sql-arrow)"/>
+<path d="M1081 339V454H1135" class="wire sql" marker-end="url(#sql-arrow)"/>
+<path d="M1361 217H1451" class="wire sql" marker-end="url(#sql-arrow)"/>
+<path d="M1557 281V365" class="wire sql" marker-end="url(#sql-arrow)"/>
+<path d="M548 393V411H483V607H418V631" class="wire observe" marker-end="url(#observe-arrow)"/>
+<path d="M516 500H483" class="wire observe"/>
+<path d="M1105 542V559H483" class="wire observe"/>
+<path d="M821 680H767" class="wire control" marker-end="url(#control-arrow)"/>
+<path d="M885 631V400" class="wire control" marker-end="url(#control-arrow)"/>
+<path d="M1015 657H1069V542" class="wire control" marker-end="url(#control-arrow)"/>
+<path d="M1240 648V589H1045V374H1017" class="wire futureline" marker-end="url(#futureline-arrow)"/>
+<path d="M1380 696H1451" class="wire futureline" marker-end="url(#futureline-arrow)"/>
+<g id="browser">
+  <rect x="18" y="271" width="183" height="114" rx="9" class="box client"/>
+  <text x="31" y="300" class="header">Browsers</text>
+  <text x="31" y="330" class="body">Participant UI</text>
+  <text x="31" y="355" class="body">Operator console</text>
+</g>
+<g id="ingress">
+  <rect x="264" y="265" width="182" height="121" rx="9" class="box app"/>
+  <text x="277" y="294" class="header">HTTPS ingress</text>
+  <text x="277" y="323" class="body">Redundant entry</text>
+  <text x="277" y="347" class="body">Ingress controller</text>
+  <text x="277" y="369" class="body">replicas</text>
+</g>
+<g id="web">
+  <rect x="516" y="162" width="250" height="95" rx="9" class="box app"/>
+  <text x="529" y="190" class="header">reservation-web</text>
+  <text x="529" y="218" class="body">ClusterIP → web pods ×2</text>
+  <text x="529" y="242" class="sub">Serve React UI assets</text>
+</g>
+<g id="api">
+  <rect x="516" y="290" width="250" height="103" rx="9" class="box app"/>
+  <text x="529" y="319" class="header">reservation-api</text>
+  <text x="529" y="347" class="body">ClusterIP → Go API ×2</text>
+  <text x="529" y="372" class="sub">POST request · GET receipt</text>
+</g>
+<g id="worker">
+  <rect x="516" y="438" width="250" height="94" rx="9" class="box app"/>
+  <text x="529" y="467" class="header">Allocation workers</text>
+  <text x="529" y="494" class="body">Go worker pods ×2</text>
+  <text x="529" y="518" class="sub">Claim jobs, commit decisions</text>
+</g>
+<g id="writer">
+  <rect x="823" y="302" width="194" height="98" rx="9" class="box db"/>
+  <text x="836" y="332" class="service">reservation-db-rw</text>
+  <text x="836" y="360" class="body">ClusterIP Service</text>
+  <text x="836" y="384" class="sub">Current primary</text>
+</g>
+<g id="pg1">
+  <rect x="1135" y="185" width="226" height="94" rx="9" class="box db"/>
+  <text x="1148" y="213" class="header">Node 1  ·  Zone A</text>
+  <text x="1148" y="241" class="body">Primary  ·  PVC 1</text>
+  <text x="1148" y="264" class="sub">Web + worker pods</text>
+</g>
+<g id="pg2">
+  <rect x="1135" y="302" width="226" height="94" rx="9" class="box db"/>
+  <text x="1148" y="330" class="header">Node 2  ·  Zone B</text>
+  <text x="1148" y="358" class="body">Standby  ·  PVC 2</text>
+  <text x="1148" y="381" class="sub">Web + API pods</text>
+</g>
+<g id="pg3">
+  <rect x="1135" y="414" width="226" height="94" rx="9" class="box db"/>
+  <text x="1148" y="442" class="header">Node 3  ·  Zone C</text>
+  <text x="1148" y="470" class="body">Standby  ·  PVC 3</text>
+  <text x="1148" y="493" class="sub">API + worker pods</text>
+</g>
+<g id="archive">
+  <rect x="1451" y="169" width="213" height="112" rx="9" class="box external"/>
+  <text x="1464" y="198" class="header">Object storage</text>
+  <text x="1464" y="228" class="body">Base backups</text>
+  <text x="1464" y="252" class="body">Archived WAL</text>
+</g>
+<g id="restore">
+  <rect x="1451" y="365" width="213" height="109" rx="9" class="box external"/>
+  <text x="1464" y="393" class="header">Recovery cluster</text>
+  <text x="1464" y="423" class="body">Isolated restore</text>
+  <text x="1464" y="447" class="sub">to a point in time</text>
+</g>
+<g id="monitor">
+  <rect x="265" y="631" width="244" height="100" rx="9" class="box ops"/>
+  <text x="278" y="660" class="header">Monitoring &amp; alerts</text>
+  <text x="278" y="687" class="sub">API and worker telemetry</text>
+  <text x="278" y="710" class="sub">Replication, archive health</text>
+</g>
+<g id="cp">
+  <rect x="541" y="631" width="226" height="100" rx="9" class="box ops"/>
+  <text x="554" y="659" class="header">Kubernetes API</text>
+  <text x="554" y="686" class="sub">HA endpoint, 3 members</text>
+  <text x="554" y="710" class="sub">etcd on each node</text>
+</g>
+<g id="operator">
+  <rect x="821" y="631" width="194" height="100" rx="9" class="box ops"/>
+  <text x="834" y="660" class="header">CloudNativePG</text>
+  <text x="834" y="688" class="body">Database operator</text>
+  <text x="834" y="711" class="sub">Checks safe promotion</text>
+</g>
+<g id="dispatcher">
+  <rect x="1135" y="648" width="245" height="95" rx="9" class="box future"/>
+  <text x="1148" y="677" class="header">Outbox dispatcher</text>
+  <text x="1148" y="705" class="body">Optional worker</text>
+  <text x="1148" y="728" class="sub">Reads the durable outbox</text>
+</g>
+<g id="delivery">
+  <rect x="1451" y="648" width="213" height="95" rx="9" class="box future"/>
+  <text x="1464" y="677" class="header">Notification target</text>
+  <text x="1464" y="705" class="body">Optional delivery</text>
+  <text x="1464" y="728" class="sub">Deduplicate by event ID</text>
+</g>
+<text x="203" y="314" class="edge">HTTPS</text>
+<text x="481" y="198" class="edge">/</text>
+<text x="461" y="337" class="edge">/v1</text>
+<text x="775" y="321" class="edge">SQL</text>
+<text x="1048" y="202" class="edge">writer</text>
+<text x="1087" y="328" class="edge">WAL</text>
+<text x="1087" y="444" class="edge">WAL</text>
+<text x="1071" y="531" class="sub">Commit waits for any one standby.</text>
+<text x="1568" y="325" class="edge">restore</text>
+<text x="896" y="472" class="edge">retarget</text>
+<text x="1077" y="613" class="edge">promote</text>
+<text x="771" y="671" class="edge">watch</text>
+<text x="593" y="552" class="edge">Database telemetry</text>
+<text x="250" y="777" class="service">Database tables</text>
+<text x="413" y="777" class="body">sessions   ·   requests   ·   allocation_jobs   ·   request_events</text>
+<path d="M24 835h31" class="wire http"/><text x="67" y="841" class="legend">HTTP request</text><path d="M236 835h31" class="wire sql"/><text x="279" y="841" class="legend">SQL, WAL or backup data</text><path d="M560 835h31" class="wire control"/><text x="603" y="841" class="legend">Control and failover</text><path d="M872 835h31" class="wire observe"/><text x="915" y="841" class="legend">Telemetry</text><path d="M1066 835h31" class="wire futureline"/><text x="1109" y="841" class="legend">Optional notification path</text>
+</svg>

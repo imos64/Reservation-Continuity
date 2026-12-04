@@ -8,6 +8,14 @@ When two people request the last seat and a worker restarts mid-booking, each pe
 
 ## Architecture
 
+### Connected system architecture
+
+[![Landscape system architecture showing both browser roles, ingress, the web and API Services, allocation workers, the PostgreSQL writer and three database nodes, failover control, telemetry, off-cluster backups and the optional notification path.](docs/architecture/system-overview.svg)](docs/architecture/system-overview.svg)
+
+Follow a booking from left to right. The browser loads React through `reservation-web` and submits the request through `reservation-api`. The API records a receipt and a job in PostgreSQL. A worker picks up that job through the same writer Service and commits the seat decision. During failover, CloudNativePG changes the database behind that Service, so both clients reconnect using the same name.
+
+The cluster boundary encloses the application and its three database members. Off-cluster backups feed an isolated restore environment. The dotted telemetry lines show the signals operators use to detect a stalled queue or unhealthy replication. The optional outbox and notification dispatcher are a future extension. [Open the full-size architecture diagram](docs/architecture/system-overview.svg)
+
 ### Three-node Kubernetes cluster
 
 The self-hosted design uses exactly three schedulable Kubernetes nodes, one per availability zone. Each hosts a control-plane instance, an etcd member, and one PostgreSQL instance with its own persistent volume claim (PVC). The web frontend, API, and worker each have two replicas spread across different nodes. The diagram shows one healthy placement. Kubernetes can move the application pods, and the database primary can change after failover.

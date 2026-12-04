@@ -1,0 +1,59 @@
+name: Participant API checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  participant-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres-test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check packages and unit tests
+        run: |
+          go mod verify
+          go vet ./...
+          go test -count=1 ./...
+      - name: Run the database and HTTP integration suites
+        env:
+          RC_TEST_DATABASE_URL: postgres://postgres:postgres-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+        run: |
+          psql -X --dbname="$RC_TEST_DATABASE_URL" --file=tests/foundation.sql
+          go test -tags=integration -count=1 -v ./tests -run '^TestParticipantAPI$'
+      - name: Exercise the session issuer and running API
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: postgres-test
+          RC_HTTP_ADDR: 127.0.0.1:19090
+        run: |
+          createdb participant_api_smoke
+          export DATABASE_URL="postgresql://$PGHOST:$PGPORT/participant_api_smoke?sslmode=disable"
+          psql -X --dbname="$DATABASE_URL" --file=db/setup.sql
+          go build -o "$RUNNER_TEMP/reservation-api" ./cmd/reservation-api
+          cookie="$(go run ./cmd/participant-session -participant participant-a)"
+          "$RUNNER_TEMP/reservation-api" &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          endpoint="http://$RC_HTTP_ADDR/v1/sessions"
+          curl --silent --show-error --fail --retry 15 --retry-connrefused --retry-delay 1 \
+            --cookie "$cookie" "$endpoint" | jq -e 'any(.[]; .id == "workshop-42" and .remaining == 1)'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$endpoint")" = 401

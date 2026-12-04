@@ -4,7 +4,7 @@ Reservation Continuity is an open-source, self-hosted reservation system maintai
 
 When two people request the last seat and a worker restarts mid-booking, each person should be able to reopen their original receipt and see what happened. Only one receipt can say **Confirmed**. An operator can trace both decisions without changing either booking.
 
-**Project status.** The PostgreSQL schema and one-seat workshop fixture are available for local development. The next milestone is a working browser-to-database booking flow, including recovery after a lost response. The API, worker, UI, and cluster diagrams below describe the planned system. [Set up the development database](docs/local-development.md)
+**Project status.** The Go API serves workshop availability and participant-owned receipts from a local PostgreSQL database. The development fixture includes a one-seat workshop and two synthetic participants. Booking submission, the allocation worker, the React UI, and the three-node Kubernetes deployment with PostgreSQL failover are planned. [Run the participant API locally](docs/local-development.md#run-the-participant-api)
 
 [Documentation index](docs/README.md)
 
@@ -52,14 +52,21 @@ The operator interface shows pending count, age of the oldest pending request, j
 
 ## HTTP contract
 
-All application routes are under `/v1`. The API derives participant identity from a verified session. The operator routes also require an operator role. Identifiers in paths or request bodies never establish ownership.
+### Available participant reads
+
+The API verifies the `rc_session` cookie and derives the participant identity from its database record. A missing, invalid, or expired session returns `401`. Caller-supplied identity headers do not grant access. A trusted local command issues one-hour sessions for development. [Local session setup](docs/local-development.md#run-the-participant-api)
 
 | Method and path | Caller | Behavior |
 | --- | --- | --- |
 | `GET /v1/sessions` | Participant | Return sessions, capacity, and observed remaining seats. |
-| `POST /v1/requests` | Participant | Body `{"session_id":"workshop-42"}` and required `Idempotency-Key`. After durable admission, return `202`, a receipt, and its `Location`. |
 | `GET /v1/requests` | Participant | List the signed-in participant's receipts. |
 | `GET /v1/requests/{id}` | Participant | Return the caller's receipt and current state with `200`. An unknown or unowned receipt returns `404`. |
+
+### Planned booking and operator routes
+
+| Method and path | Caller | Behavior |
+| --- | --- | --- |
+| `POST /v1/requests` | Participant | Body `{"session_id":"workshop-42"}` and required `Idempotency-Key`. After durable admission, return `202`, a receipt, and its `Location`. |
 | `GET /v1/operator/requests` | Operator | Filter and page receipts by session, state, or age. |
 | `GET /v1/operator/requests/{id}` | Operator | Return the receipt, job status, and event timeline. |
 | `POST /v1/operator/requests/{id}/retry` | Operator | Reschedule the existing pending job and record the operator action. Return `200` or `409` if already terminal. |
@@ -89,7 +96,7 @@ If notifications are added, the allocation transaction will also insert an outbo
 
 - **Application.** Kubernetes Deployments run the web server, Go API, and workers independently. Run ingress-controller replicas on separate nodes behind a redundant entry point. Route `/` to the `reservation-web` ClusterIP Service and `/v1` to `reservation-api`. Give the Kubernetes API its own highly available endpoint. Workers poll PostgreSQL and need no public endpoint. Apply topology spread and disruption budgets to application replicas. Permit the application and database pods to schedule on these control-plane nodes, and reserve resources for etcd and the control plane. Use separate application identities with scoped database privileges.
 - **Database.** Use a CloudNativePG cluster with one primary and two standbys, each in a distinct availability zone on its own persistent volume. Require zone anti-affinity and zone-compatible volume provisioning. Use the operator's read/write Service for receipt reads and mutations. After failover, discard broken connections and reconnect through the same Service.
-- **Commit and failover policy.** Acknowledging a booking requires a durable write-ahead log (WAL) flush on the primary and at least one standby. Use PostgreSQL `synchronous_commit=on`. Under `spec.postgresql.synchronous`, set `method: any`, `number: 1`, `dataDurability: required`, and `failoverQuorum: true`. CloudNativePG 1.31 documents failover quorum as experimental. Rehearse primary loss and quorum loss against the pinned operator release. Fence the former primary before restoring writes. If the operator cannot establish a safe promotion or the primary lacks a synchronous standby, new acknowledgments wait. [Replication](https://cloudnative-pg.io/docs/1.31/replication/) · [Failover quorum](https://cloudnative-pg.io/docs/1.31/failover/)
+- **Commit and failover policy.** Acknowledging a booking requires a durable write-ahead log (WAL) flush on the primary and at least one standby. Use PostgreSQL `synchronous_commit=on`. Under `spec.postgresql.synchronous`, set `method: any`, `number: 1`, `dataDurability: required`, and `failoverQuorum: true`. CloudNativePG 1.31 documents failover quorum as experimental. Rehearse primary loss and quorum loss against the pinned operator release. Fence the former primary before restoring writes. If the operator cannot establish a safe promotion or the primary lacks a synchronous standby, new acknowledgments wait. [Replication](https://cloudnative-pg.io/docs/1.31/replication/) � [Failover quorum](https://cloudnative-pg.io/docs/1.31/failover/)
 - **Graceful shutdown.** On termination, fail readiness and stop taking new requests or jobs. Give active transactions a bounded drain period. Close connections when the period expires and reconcile uncertain commits by key or job ID. Liveness measures process health separately from database readiness so a database outage does not trigger a restart loop.
 - **Disaster recovery.** Archive WAL and take regular base backups in object storage outside the cluster and its volume failure domain. Practice point-in-time recovery into an isolated cluster. Record the last recoverable timestamp, measured restore time, and inventory reconciliation result. A restore from backup has its own recovery point and may need reconciliation against previously issued receipts before accepting traffic. [CloudNativePG recovery](https://cloudnative-pg.io/docs/1.31/recovery/)
 

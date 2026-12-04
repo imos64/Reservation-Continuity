@@ -11,6 +11,8 @@ The [system overview](architecture/system-overview.svg) shows how a booking move
 | [Booking service calls](architecture/booking-calls.svg) | Two participants request the last seat and use their receipts to retrieve the outcome. |
 | [PostgreSQL failover](architecture/database-failover.svg) | The primary goes offline, a standby takes over, and clients reconnect to the writer Service. |
 
+[Set up the local PostgreSQL database](local-development.md) to create a one-seat workshop and two synthetic participants.
+
 ## Engineering reference
 
 - [HTTP API](../README.md#http-contract) covers endpoints, receipt states, idempotency keys, and retry behavior.

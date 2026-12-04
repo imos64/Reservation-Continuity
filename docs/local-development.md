@@ -85,7 +85,7 @@ submit_booking "$key" "$workshop"
 curl -sS --cookie "$rc_cookie" "$api/requests"
 ```
 
-On a fresh database the first call returns `202 Accepted`, a receipt with `state` set to `pending`, and a `Location` header of the form `/v1/requests/{id}`. If that response is lost, the second call recovers the same receipt ID and location. The receipt list contains one booking. Admission leaves the seat available until allocation. A replay returns `202` while pending and `200` once the receipt is `confirmed` or `sold_out`. The API leaves this local booking pending until the seat-allocation worker is implemented.
+With the worker stopped and a fresh database, the first call returns `202 Accepted`, a receipt with `state` set to `pending`, and a `Location` header of the form `/v1/requests/{id}`. If that response is lost, the second call recovers the same receipt ID and location. The receipt list contains one booking. Admission leaves the seat available until allocation. A replay returns `202` while pending and `200` once the receipt is `confirmed` or `sold_out`.
 
 With the original booking in place, these examples exercise the conflict and missing-workshop responses.
 
@@ -94,6 +94,29 @@ submit_booking "$key" '{"session_id":"another-workshop"}'       # 409, same key 
 submit_booking local-pottery-booking-2 "$workshop"             # 409, existing receipt location
 submit_booking local-missing-1 '{"session_id":"no-such-id"}'  # 404, new key for an unknown workshop
 ```
+
+## Run the allocation worker
+
+Keep the API running. In the booking shell, use the same `DATABASE_URL` and process the pending workshop booking.
+
+```sh
+go run ./cmd/allocation-worker -once
+submit_booking "$key" "$workshop"
+curl -sS --cookie "$rc_cookie" "$api/sessions"
+```
+
+On the one-seat fixture, the replay returns `200 OK` with the original receipt ID and `state` set to `confirmed`. The workshop now has zero seats remaining. Book as the second synthetic participant to see the sold-out outcome.
+
+```sh
+rc_cookie="$(go run ./cmd/participant-session -participant participant-b)"
+submit_booking second-pottery-booking "$workshop"
+go run ./cmd/allocation-worker -once
+submit_booking second-pottery-booking "$workshop"
+```
+
+The second participant keeps their own receipt ID. Its state changes from `pending` to `sold_out`, and the seat count stays at zero. Each decision adds one history entry and removes that receipt’s pending job in the same commit.
+
+For continuous processing, run `go run ./cmd/allocation-worker` in another shell with the same `DATABASE_URL`. It processes due bookings until interrupted and waits one second between polls when the queue is empty.
 
 ## Test the participant API
 
@@ -123,7 +146,7 @@ In each scenario, PostgreSQL must contain exactly one receipt, one due job for t
 
 ## Verify queue claims and retries
 
-Each call to the allocation queue claims at most one job. PostgreSQL selects jobs for pending receipts with `next_attempt_at` at or before the database time, ordered by `next_attempt_at` and then receipt ID. `FOR UPDATE SKIP LOCKED` lets another worker claim the next eligible job while the first is being processed. The caller receives `NoWork`, `Deferred`, or `Completed` after a successful queue operation. Participants see their booking outcome on the receipt. Seat decisions and inventory updates are planned for [issue #13](https://github.com/imos64/Reservation-Continuity/issues/13).
+Each call to the allocation queue claims at most one job. PostgreSQL selects jobs for pending receipts with `next_attempt_at` at or before the database time, ordered by `next_attempt_at` and then receipt ID. `FOR UPDATE SKIP LOCKED` lets another worker claim the next eligible job while the first is being processed. The caller receives `NoWork`, `Deferred`, or `Completed` after a successful queue operation. Participants see their booking outcome on the receipt.
 
 A temporary failure rolls back the handler's changes to a savepoint while the queue still holds the job lock. The queue stores only a stable diagnostic category such as `database_busy`, increments `failure_count`, and sets `next_attempt_at`. The delay starts at one second, doubles on successive failures, and caps at one minute. An unexpected handler error or cancellation before commit rolls back the transaction. If the commit outcome is uncertain, the caller must ignore the result and let the next poll check the database.
 
@@ -132,6 +155,14 @@ With the disposable PostgreSQL server and `RC_TEST_DATABASE_URL` configured abov
 ```sh
 go test -tags=integration -count=1 -v ./tests -run '^TestAllocationQueue$'
 ```
+
+## Verify booking decisions and rollback
+
+```sh
+go test -tags=integration -count=1 -v ./tests -run '^TestAllocationDecision$'
+```
+
+The test fills a two-seat workshop and checks that the next receipt is sold out. It also makes PostgreSQL reject a commit after observing the seat deduction, confirmed receipt, matching event, and removed job inside the transaction. An independent read then sees the original pending receipt, available seat, admission event, and queued job. A later worker call finishes that same receipt.
 
 ## Run the database smoke test
 

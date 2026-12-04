@@ -6,27 +6,39 @@ When two people request the last seat and a worker restarts mid-booking, each pe
 
 **Project status.** Architecture and API design. The first implementation milestone is a working booking flow from the browser through PostgreSQL, including recovery after a lost response. The services, cluster manifests, and verification scenarios below describe the planned implementation.
 
+## Architecture
+
+### Three-node Kubernetes cluster
+
+The self-hosted design uses exactly three schedulable Kubernetes nodes, one per availability zone. Each hosts a control-plane instance, an etcd member, and one PostgreSQL instance with its own persistent volume claim (PVC). The web frontend, API, and worker each have two replicas spread across different nodes. The diagram shows one healthy placement. Kubernetes can move the application pods, and the database primary can change after failover.
+
+![Three-node Kubernetes cluster. Node 1 runs web, worker and the PostgreSQL primary. Node 2 runs web, API and a standby. Node 3 runs API, worker and a standby. Each database member has a dedicated volume.](docs/architecture/cluster-topology.svg)
+
+The PostgreSQL primary streams its write-ahead log (WAL) directly to **both** standbys, giving each node a full database copy. A successful synchronous commit requires a flush on the primary and **at least one** standby. The other standby can briefly lag. Requiring one standby acknowledgment allows writes to continue through the loss of one standby when the other is healthy.
+
+### Service calls for the last workshop seat
+
+Two participants open the same workshop with one seat remaining. The ingress serves the React UI through `reservation-web`. After load, the browser calls `reservation-api` through the same ingress. The API and workers connect to PostgreSQL through the internal `reservation-db-rw` Service, which follows the current primary.
+
+![Booking service calls. Each browser submits a keyed request to the Go API. After a durable database commit, the API returns a receipt. A worker claims the job and commits an outcome. Each browser polls its receipt through the API.](docs/architecture/booking-calls.svg)
+
+Each participant receives a separate receipt. The worker claims a queued job in PostgreSQL and decrements the seat count only if a seat remains. The same transaction records the decision and removes the job. When the last seat is taken, one receipt shows **Confirmed** and the other shows **Sold out**.
+
+If the worker stops before that transaction commits, PostgreSQL releases its lock and another worker can claim the job. If it stops just after commit, the decision is already on the receipt and the job is gone. A browser that loses the original `202` response can replay its `POST` with the same key and recover the same receipt.
+
+### Database failover during booking
+
+In this example, node 1 fails while requests are in flight. CloudNativePG checks promotion eligibility. Once the former primary is fenced and a safe candidate is available, node 2 can become primary. The operator updates the target behind `reservation-db-rw`. The API and workers discard broken connections and reconnect using the same Service name.
+
+![PostgreSQL failover across three nodes. The writer moves from node 1 to eligible node 2 after a safe promotion. Node 3 supplies synchronous acknowledgments, and node 1 later rejoins as a standby.](docs/architecture/database-failover.svg)
+
+Node 3 follows node 2 and supplies the standby flush required to acknowledge new writes. If the cluster cannot prove safe promotion or reach a synchronous standby, acknowledgments wait. Once node 1 is safe to rejoin, CloudNativePG restores it as a standby or it is rebuilt from the current primary. Clients that received no definitive response reconcile their original request by its idempotency key. [CloudNativePG Service management](https://cloudnative-pg.io/docs/1.31/service_management/)
+
 ## User experience
 
 The React and TypeScript participant interface lists sessions, shows the most recently observed availability, and explains that a seat is allocated when the receipt becomes **Confirmed**. Before submitting, the browser saves an idempotency key for that signed-in participant and selection. Double-clicks and retries reuse it. A lost response presents **Check my request** and retries the original submission. **My reservations** recovers receipts on another device. The receipt shows the session, receipt ID, acceptance time, and current state (**Pending**, **Confirmed**, or **Sold out**).
 
 The operator interface shows pending count, age of the oldest pending request, jobs in backoff, and worker activity. Opening a receipt displays timestamped admission, allocation, and recovery events. An authorized operator can bring forward a pending job's next attempt after fixing its cause. Operators cannot award seats or edit a terminal outcome through this interface.
-
-## Services
-
-```mermaid
-flowchart TD
-    Browser["Participant or operator browser"] --> Ingress["HTTPS ingress"]
-    Ingress -->|Web assets| Web["React and TypeScript UI"]
-    Ingress -->|/v1| API["Go reservation API"]
-    API --> Writer["PostgreSQL read/write Service"]
-    Worker["Go allocation and recovery workers"] --> Writer
-    Writer --> DB[("PostgreSQL primary")]
-    DB -->|WAL| StandbyA[("Standby in second zone")]
-    DB -->|WAL| StandbyB[("Standby in third zone")]
-```
-
-The API authenticates callers, admits requests, and serves receipts. Independent worker processes allocate inventory. PostgreSQL stores both the queue and its outcomes, so admitting work and recording the recovery information require a single database transaction. The browser polls the receipt through the API. Neither browser connectivity nor message delivery participates in allocation.
 
 ## HTTP contract
 
@@ -65,7 +77,7 @@ If notifications are added, the allocation transaction will also insert an outbo
 
 ## Deployment and database recovery
 
-- **Application.** Kubernetes Deployments run the web server, Go API, and workers independently. An Ingress terminates TLS and routes the web UI and same-origin API through separate ClusterIP Services. Workers poll PostgreSQL and need no public endpoint. Run multiple API and worker replicas with topology spread and disruption budgets. Use separate application identities with scoped database privileges.
+- **Application.** Kubernetes Deployments run the web server, Go API, and workers independently. Run ingress-controller replicas on separate nodes behind a redundant entry point. Route `/` to the `reservation-web` ClusterIP Service and `/v1` to `reservation-api`. Give the Kubernetes API its own highly available endpoint. Workers poll PostgreSQL and need no public endpoint. Apply topology spread and disruption budgets to application replicas. Permit the application and database pods to schedule on these control-plane nodes, and reserve resources for etcd and the control plane. Use separate application identities with scoped database privileges.
 - **Database.** Use a CloudNativePG cluster with one primary and two standbys, each in a distinct availability zone on its own persistent volume. Require zone anti-affinity and zone-compatible volume provisioning. Use the operator's read/write Service for receipt reads and mutations. After failover, discard broken connections and reconnect through the same Service.
 - **Commit and failover policy.** Acknowledging a booking requires a durable write-ahead log (WAL) flush on the primary and at least one standby. Use PostgreSQL `synchronous_commit=on`. Under `spec.postgresql.synchronous`, set `method: any`, `number: 1`, `dataDurability: required`, and `failoverQuorum: true`. CloudNativePG 1.31 documents failover quorum as experimental. Rehearse primary loss and quorum loss against the pinned operator release. Fence the former primary before restoring writes. If the operator cannot establish a safe promotion or the primary lacks a synchronous standby, new acknowledgments wait. [Replication](https://cloudnative-pg.io/docs/1.31/replication/) · [Failover quorum](https://cloudnative-pg.io/docs/1.31/failover/)
 - **Graceful shutdown.** On termination, fail readiness and stop taking new requests or jobs. Give active transactions a bounded drain period. Close connections when the period expires and reconcile uncertain commits by key or job ID. Liveness measures process health separately from database readiness so a database outage does not trigger a restart loop.
@@ -81,7 +93,7 @@ Expose admission rate and latency, replay and conflict counts, queue depth, olde
 | Database integration | Race two participants for one seat. Exactly one receipt confirms, the other reaches sold out, and remaining is zero. Concurrent same-key retries create one receipt. Changed payloads and second keys produce the documented conflicts. |
 | Recovery integration | Drop an HTTP response after commit. Retry the same key and obtain the original receipt. Terminate the worker immediately before and after allocation commit and check inventory, event history, and job count. |
 | Browser acceptance | Submit, refresh while pending, recover a receipt on another device, and see the correct outcome. Verify an unrelated participant cannot read it or access operator controls. |
-| Three-zone Kubernetes rehearsal | Remove the primary under load, observe safe promotion, and reconcile every acknowledged receipt. Isolate the quorum, verify acknowledgment pauses, restore connectivity, and record time to resumed processing. |
+| Three-zone Kubernetes rehearsal | Stop node 1 under booking load. Verify that the two surviving etcd members retain control-plane quorum, the writer Service selects the promoted database, and all acknowledged receipts can be reconciled. Return node 1 as a standby. Repeat with quorum unavailable and check that acknowledgments pause. |
 | Backup rehearsal | Restore into an isolated environment at a selected recovery point, check its receipts and inventory, and report measured data loss and restore time. |
 
 ## Project ownership and participation

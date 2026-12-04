@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="564" viewBox="0 0 1120 564" role="img" aria-labelledby="title desc">
+  <title id="title">Service calls when two people request the last workshop seat</title>
+  <desc id="desc">For each participant, the React UI posts a request. The Go API commits a pending receipt and allocation job in PostgreSQL, then returns the receipt ID. A Go worker independently claims a job and commits its seat decision. The UI reads the original receipt through the API. One participant sees Confirmed and the other sees Sold out.</desc>
+  <defs>
+    <marker id="call" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto"><path d="M1 1 L10 5 L1 9" fill="none" stroke="#245997" stroke-width="2"/></marker>
+    <marker id="data" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto"><path d="M1 1 L10 5 L1 9" fill="none" stroke="#076e67" stroke-width="2"/></marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #152d42; }
+      .actor { font-size: 21px; font-weight: 650; }
+      .sub { font-size: 16px; fill: #40576b; }
+      .lane { stroke: #b7c8d3; stroke-width: 1.4; stroke-dasharray: 4 6; }
+      .http, .sql { fill: none; stroke-width: 2.5; }
+      .http { stroke: #245997; marker-end: url(#call); }
+      .sql { stroke: #076e67; marker-end: url(#data); }
+      .reply { stroke-dasharray: 7 4; }
+      .message { font-size: 17px; font-weight: 550; text-anchor: middle; paint-order: stroke; stroke: white; stroke-width: 7px; stroke-linejoin: round; }
+    </style>
+  </defs>
+  <rect width="1120" height="564" rx="12" fill="white"/>
+  <text x="28" y="39" font-size="25" font-weight="700">Two participants request the last seat</text>
+  <text x="28" y="66" class="sub">Ingress routes / to reservation-web and /v1 to reservation-api. Each participant sends a distinct key.</text>
+  <g text-anchor="middle">
+    <rect x="28" y="88" width="205" height="66" rx="8" fill="#edf4fb" stroke="#b8cde4"/>
+    <text x="130" y="116" class="actor">Participant UI</text><text x="130" y="140" class="sub">React in the browser</text>
+    <rect x="330" y="88" width="205" height="66" rx="8" fill="#edf4fb" stroke="#b8cde4"/>
+    <text x="432" y="116" class="actor">Reservation API</text><text x="432" y="140" class="sub">Go, via HTTPS ingress</text>
+    <rect x="632" y="88" width="205" height="66" rx="8" fill="#edf4fb" stroke="#b8cde4"/>
+    <text x="734" y="116" class="actor">Allocation worker</text><text x="734" y="140" class="sub">Go background process</text>
+    <rect x="894" y="88" width="198" height="66" rx="8" fill="#e6f5f1" stroke="#9acfc4"/>
+    <text x="993" y="116" class="actor">PostgreSQL</text><text x="993" y="140" class="sub">reservation-db-rw</text>
+  </g>
+  <path class="lane" d="M130 154V535 M432 154V535 M734 154V535 M993 154V535"/>
+  <g>
+    <text x="281" y="181" class="message">POST /v1/requests + key</text><path class="http" d="M130 192H432"/>
+    <text x="712" y="225" class="message">Insert pending receipt + job in one transaction</text><path class="sql" d="M432 236H993"/>
+    <text x="712" y="269" class="message">Synchronous commit acknowledged</text><path class="sql reply" d="M993 280H432"/>
+    <text x="281" y="313" class="message">202 Accepted + receipt URL</text><path class="http reply" d="M432 324H130"/>
+    <text x="863" y="357" class="message">Claim job, decide and commit</text><path class="sql" d="M734 368H993"/>
+    <text x="281" y="401" class="message">GET /v1/requests/{id}</text><path class="http" d="M130 412H432"/>
+    <text x="712" y="445" class="message">Read this participant's receipt</text><path class="sql" d="M432 456H993"/>
+    <text x="281" y="489" class="message">200 OK + booking outcome</text><path class="http reply" d="M432 500H130"/>
+  </g>
+  <text x="28" y="547" class="sub">Receipt outcomes after allocation: one Confirmed, one Sold out. Polls before allocation return Pending.</text>
+</svg>

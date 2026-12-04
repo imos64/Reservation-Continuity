@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="536" viewBox="0 0 1120 536" role="img" aria-labelledby="title description">
+  <title id="title">Three-node Kubernetes cluster in normal operation</title>
+  <desc id="description">Three schedulable control-plane nodes run one etcd member and one PostgreSQL instance each across zones A, B and C. Node 1 hosts web and worker pods and the database primary. Node 2 hosts web and API pods and a hot standby. Node 3 hosts API and worker pods and a hot standby. Each database instance uses a separate volume. The primary streams WAL directly to both standbys. A commit waits for one standby to flush.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#076e67"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: #152d42; }
+    .component { font-size: 21px; font-weight: 650; }
+    .detail { font-size: 18px; fill: #3d5668; }
+    .role { font-size: 21px; font-weight: 650; fill: #075e58; }
+    .volume { font-size: 17px; fill: #295a57; }
+    .workload { font-size: 20px; font-weight: 600; fill: #245997; }
+    .wal { fill: none; stroke: #076e67; stroke-width: 2.8; stroke-linejoin: round; marker-end: url(#arrow); }
+    .wal-label { font-size: 17px; font-weight: 600; fill: #076e67; }
+  </style>
+  <rect width="1120" height="536" fill="#ffffff"/>
+  <rect x="12" y="12" width="1096" height="512" rx="16" fill="#f8fafc" stroke="#627e94" stroke-width="2"/>
+  <text x="36" y="55" font-size="31" font-weight="700">Kubernetes cluster</text>
+  <text x="1082" y="53" text-anchor="end" class="detail">3 schedulable nodes · 3 availability zones</text>
+  <text x="36" y="83" class="detail">In normal operation, reservation-db-rw routes database connections to the primary on Node 1.</text>
+
+  <g aria-label="Node 1, zone A">
+    <rect x="36" y="105" width="332" height="254" rx="9" fill="#ffffff" stroke="#97aebd" stroke-width="1.6"/>
+    <text x="54" y="141" class="component">Node 1</text>
+    <text x="350" y="141" text-anchor="end" class="detail">Zone A</text>
+    <text x="54" y="169" class="detail">Control plane + etcd member</text>
+    <rect x="52" y="187" width="300" height="52" rx="6" fill="#eaf1fb" stroke="#a0b9d9"/>
+    <text x="66" y="220" class="workload">Web pod · Worker pod</text>
+    <rect x="52" y="253" width="300" height="86" rx="6" fill="#e0f3ee" stroke="#498e85" stroke-width="1.5"/>
+    <text x="66" y="286" class="role">PostgreSQL primary</text>
+    <text x="66" y="315" class="volume">pg-1 · dedicated PVC</text>
+  </g>
+  <g aria-label="Node 2, zone B">
+    <rect x="394" y="105" width="332" height="254" rx="9" fill="#ffffff" stroke="#97aebd" stroke-width="1.6"/>
+    <text x="412" y="141" class="component">Node 2</text>
+    <text x="708" y="141" text-anchor="end" class="detail">Zone B</text>
+    <text x="412" y="169" class="detail">Control plane + etcd member</text>
+    <rect x="410" y="187" width="300" height="52" rx="6" fill="#eaf1fb" stroke="#a0b9d9"/>
+    <text x="424" y="220" class="workload">Web pod · API pod</text>
+    <rect x="410" y="253" width="300" height="86" rx="6" fill="#e8f5f2" stroke="#6f9e96" stroke-width="1.5"/>
+    <text x="424" y="286" class="role">PostgreSQL standby</text>
+    <text x="424" y="315" class="volume">pg-2 · dedicated PVC</text>
+  </g>
+  <g aria-label="Node 3, zone C">
+    <rect x="752" y="105" width="332" height="254" rx="9" fill="#ffffff" stroke="#97aebd" stroke-width="1.6"/>
+    <text x="770" y="141" class="component">Node 3</text>
+    <text x="1066" y="141" text-anchor="end" class="detail">Zone C</text>
+    <text x="770" y="169" class="detail">Control plane + etcd member</text>
+    <rect x="768" y="187" width="300" height="52" rx="6" fill="#eaf1fb" stroke="#a0b9d9"/>
+    <text x="782" y="220" class="workload">API pod · Worker pod</text>
+    <rect x="768" y="253" width="300" height="86" rx="6" fill="#e8f5f2" stroke="#6f9e96" stroke-width="1.5"/>
+    <text x="782" y="286" class="role">PostgreSQL standby</text>
+    <text x="782" y="315" class="volume">pg-3 · dedicated PVC</text>
+  </g>
+
+  <path class="wal" d="M 235 339 V 396 H 560 V 341"/>
+  <text x="394" y="387" text-anchor="middle" class="wal-label">WAL to Node 2</text>
+  <path class="wal" d="M 148 339 V 442 H 918 V 341"/>
+  <text x="678" y="433" text-anchor="middle" class="wal-label">WAL to Node 3</text>
+  <line x1="36" x2="1084" y1="463" y2="463" stroke="#c4d2db"/>
+  <text x="36" y="498" font-size="19" font-weight="650">Synchronous commit</text>
+  <text x="245" y="498" class="detail">The primary and at least one standby must flush WAL before a write is acknowledged.</text>
+</svg>

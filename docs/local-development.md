@@ -109,6 +109,18 @@ The receipt privacy checks use two synthetic participants. They verify that the 
 
 The booking checks exercise admission, rollback, both kinds of conflict, and replay before and after a receipt reaches a terminal state. To run the complete PostgreSQL integration suite as CI does, use `go test -tags=integration -count=1 -v ./tests`.
 
+### Verify concurrent retries and a lost response
+
+With `RC_TEST_DATABASE_URL` and `psql` configured above, run the recovery test against the real HTTP handler and a disposable PostgreSQL database.
+
+```sh
+go test -tags=integration -count=1 -v ./tests -run '^TestBookingRecovery$'
+```
+
+For concurrent submissions, the test holds the first booking transaction open until PostgreSQL shows the second matching request waiting on it. For a lost response, a test proxy receives `202 Accepted` from the API. An independent SQL query verifies the committed booking before the proxy closes the client connection. The original client receives no HTTP status or receipt. Two clients then retry with the same participant, key, and workshop. Both receive `202` and the original pending receipt ID and `Location`.
+
+In each scenario, PostgreSQL must contain exactly one receipt, one due job for that receipt, and one admission event for it. The workshop still has its one seat because allocation has not run.
+
 ## Run the database smoke test
 
 On a local test server, connect to the maintenance database with a development role that can create databases. The test creates a separate disposable database to check migration replay, inventory preservation, and the reservation constraints.

@@ -4,7 +4,7 @@ Reservation Continuity is an open-source, self-hosted reservation system maintai
 
 When two people request the last seat and a worker restarts mid-booking, each person should be able to reopen their original receipt and see what happened. Only one receipt can say **Confirmed**. An operator can trace both decisions without changing either booking.
 
-**Project status.** Participants can check workshop availability, submit a booking, and recover the original receipt by retrying with the same key. The Go API records the pending receipt, allocation job, and admission event together in PostgreSQL. Bookings stay pending in the local setup. The allocation worker, React UI, and three-node Kubernetes deployment with PostgreSQL failover are planned. [Try a booking and recover its receipt](docs/local-development.md#submit-a-booking-and-recover-its-receipt)
+**Project status.** Participants can check workshop availability, submit a booking, and recover the original receipt by retrying with the same key. The Go API records the pending receipt, allocation job, and admission event together in PostgreSQL. The worker queue can claim due jobs and reschedule temporary failures. Bookings stay pending in the local setup until the seat-allocation worker is implemented. The React UI and three-node Kubernetes deployment with PostgreSQL failover are also planned. [Try a booking and recover its receipt](docs/local-development.md#submit-a-booking-and-recover-its-receipt)
 
 [Documentation index](docs/README.md)
 

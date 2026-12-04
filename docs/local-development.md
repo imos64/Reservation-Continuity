@@ -85,7 +85,7 @@ submit_booking "$key" "$workshop"
 curl -sS --cookie "$rc_cookie" "$api/requests"
 ```
 
-On a fresh database the first call returns `202 Accepted`, a receipt with `state` set to `pending`, and a `Location` header of the form `/v1/requests/{id}`. If that response is lost, the second call recovers the same receipt ID and location. The receipt list contains one booking. Admission leaves the seat available until allocation. A replay returns `202` while pending and `200` once the receipt is `confirmed` or `sold_out`. The allocation worker is planned, so the local submission stays pending.
+On a fresh database the first call returns `202 Accepted`, a receipt with `state` set to `pending`, and a `Location` header of the form `/v1/requests/{id}`. If that response is lost, the second call recovers the same receipt ID and location. The receipt list contains one booking. Admission leaves the seat available until allocation. A replay returns `202` while pending and `200` once the receipt is `confirmed` or `sold_out`. The API leaves this local booking pending until the seat-allocation worker is implemented.
 
 With the original booking in place, these examples exercise the conflict and missing-workshop responses.
 
@@ -120,6 +120,18 @@ go test -tags=integration -count=1 -v ./tests -run '^TestBookingRecovery$'
 For concurrent submissions, the test holds the first booking transaction open until PostgreSQL shows the second matching request waiting on it. For a lost response, a test proxy receives `202 Accepted` from the API. An independent SQL query verifies the committed booking before the proxy closes the client connection. The original client receives no HTTP status or receipt. Two clients then retry with the same participant, key, and workshop. Both receive `202` and the original pending receipt ID and `Location`.
 
 In each scenario, PostgreSQL must contain exactly one receipt, one due job for that receipt, and one admission event for it. The workshop still has its one seat because allocation has not run.
+
+## Verify queue claims and retries
+
+Each call to the allocation queue claims at most one job. PostgreSQL selects jobs for pending receipts with `next_attempt_at` at or before the database time, ordered by `next_attempt_at` and then receipt ID. `FOR UPDATE SKIP LOCKED` lets another worker claim the next eligible job while the first is being processed. The caller receives `NoWork`, `Deferred`, or `Completed` after a successful queue operation. Participants see their booking outcome on the receipt. Seat decisions and inventory updates are planned for [issue #13](https://github.com/imos64/Reservation-Continuity/issues/13).
+
+A temporary failure rolls back the handler's changes to a savepoint while the queue still holds the job lock. The queue stores only a stable diagnostic category such as `database_busy`, increments `failure_count`, and sets `next_attempt_at`. The delay starts at one second, doubles on successive failures, and caps at one minute. An unexpected handler error or cancellation before commit rolls back the transaction. If the commit outcome is uncertain, the caller must ignore the result and let the next poll check the database.
+
+With the disposable PostgreSQL server and `RC_TEST_DATABASE_URL` configured above, run the queue integration test. It uses separate connections to check that a locked job and a future-dated job are skipped. It reclaims the same job once the first one-second delay expires on PostgreSQL's clock and checks that a job scheduled for a 60-second retry is skipped while it is still waiting.
+
+```sh
+go test -tags=integration -count=1 -v ./tests -run '^TestAllocationQueue$'
+```
 
 ## Run the database smoke test
 

@@ -225,3 +225,49 @@ func TestBookingAdmission(t *testing.T) {
 		checkAdmissionRows(t, db, admissionRows{receipts: 3, jobs: 1, admissions: 3, events: 5, remaining: 0})
 	})
 }
+
+func TestBookingCommitWarning(t *testing.T) {
+	db := disposableDatabase(t)
+	token := sessionToken(t, db, "participant-a", 1)
+	server := httptest.NewServer(participantapi.NewHandler(participantapi.NewPostgresStore(db)))
+	t.Cleanup(server.Close)
+
+	// Emit the warning at COMMIT, after the receipt, job and event inserts have
+	// succeeded. PostgreSQL still commits this transaction on the local server.
+	_, err := db.Exec(`CREATE FUNCTION test_commit_warning() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE WARNING USING ERRCODE = '01000', MESSAGE = 'canceling wait for synchronous replication due to user request';
+			RETURN NULL;
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER test_admission_commit_warning AFTER INSERT ON requests
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_commit_warning();`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "uncertain-commit-key"
+	const payload = `{"session_id":"workshop-42"}`
+	uncertain := submitBooking(t, server, token, key, payload, http.StatusServiceUnavailable)
+	if uncertain.location != "" || uncertain.retryAfter == "" {
+		t.Fatalf("uncertain commit returned Location %q and Retry-After %q", uncertain.location, uncertain.retryAfter)
+	}
+	onePending := admissionRows{receipts: 1, jobs: 1, admissions: 1, events: 1, remaining: 1}
+	checkAdmissionRows(t, db, onePending)
+	var storedID string
+	err = db.QueryRow(`SELECT r.id FROM requests r
+		JOIN allocation_jobs j ON j.request_id = r.id
+		JOIN request_events e ON e.request_id = r.id AND e.event_type = 'admitted'
+		WHERE r.participant_id = 'participant-a' AND r.idempotency_key = $1
+		AND r.session_id = 'workshop-42' AND r.state = 'pending'`, key).Scan(&storedID)
+	if err != nil {
+		t.Fatalf("read locally committed booking: %v", err)
+	}
+	if _, err := db.Exec("DROP TRIGGER test_admission_commit_warning ON requests"); err != nil {
+		t.Fatal(err)
+	}
+	recovered := submitBooking(t, server, token, key, payload, http.StatusAccepted)
+	if recovered.receipt.ID != storedID || recovered.receipt.State != "pending" {
+		t.Fatalf("wanted stored receipt %s, got %+v", storedID, recovered.receipt)
+	}
+	checkAdmissionRows(t, db, onePending)
+}

@@ -57,7 +57,7 @@ func TestBookingSubmissionUsesAuthenticatedIdentityAndDecodedIntent(t *testing.T
 
 func TestBookingRejectsMalformedInputBeforeAdmission(t *testing.T) {
 	const goodBody = `{"session_id":"workshop-42"}`
-	for _, keys := range [][]string{nil, {""}, {"   "}, {"one", "two"}, {"one", "one"}, {"a\tb"}, {"\u007f"}, {"non-ascii-�"}, {strings.Repeat("x", 256)}} {
+	for _, keys := range [][]string{nil, {""}, {"   "}, {"one", "two"}, {"one", "one"}, {"a\tb"}, {"\u007f"}, {"non-ascii-ä"}, {strings.Repeat("x", 256)}} {
 		s := &fakeStore{participant: "verified"}
 		got := submit(t, s, goodBody, true, keys...)
 		if got.Code != http.StatusBadRequest || len(s.admitCalls) != 0 {
@@ -86,10 +86,10 @@ func TestBookingRejectsMalformedInputBeforeAdmission(t *testing.T) {
 
 func TestBookingAcceptsUnicodeWorkshopIDs(t *testing.T) {
 	for _, trial := range []struct{ body, id string }{
-		{`{"session_id":"literal-?"}`, "literal-?"},
-		{`{"session_id":"escaped-\uFFFD"}`, "escaped-?"},
-		{`{"session_id":"pair-\uD83D\uDE80-?"}`, "pair-??-?"},
-		{`{"session_id":"text-\\ud800-?"}`, `text-\ud800-?`},
+		{`{"session_id":"literal-�"}`, "literal-�"},
+		{`{"session_id":"escaped-\uFFFD"}`, "escaped-�"},
+		{`{"session_id":"pair-\uD83D\uDE80-�"}`, "pair-🚀-�"},
+		{`{"session_id":"text-\\ud800-�"}`, `text-\ud800-�`},
 	} {
 		id, ok := bookingSessionID([]byte(trial.body))
 		if !ok || id != trial.id {

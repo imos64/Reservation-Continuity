@@ -4,8 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/lib/pq"
 )
 
 const insertAdmission = `
@@ -25,7 +30,15 @@ const insertAdmission = `
 
 // Admit persists a booking or recovers its existing receipt on the database writer.
 func (s *PostgresStore) Admit(ctx context.Context, participantID, key, sessionID string) (Receipt, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if _, ok := s.db.Driver().(*pq.Driver); !ok {
+		return Receipt{}, errors.New("booking admission requires lib/pq commit notices")
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -47,19 +60,61 @@ func (s *PostgresStore) Admit(ctx context.Context, participantID, key, sessionID
 	if err != nil && !errors.Is(err, ErrBookingConflict) {
 		return Receipt{}, err
 	}
-	if commitErr := tx.Commit(); commitErr != nil {
+	if commitErr := commitAdmission(ctx, conn, tx); commitErr != nil {
 		return Receipt{}, commitErr
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return Receipt{}, ctxErr
 	}
 	return receipt, err
 }
 
+func commitAdmission(ctx context.Context, conn *sql.Conn, tx *sql.Tx) error {
+	// PostgreSQL can send a warning and a successful COMMIT tag when a timeout
+	// or administrator cancels the replication wait after the local commit.
+	// Ensure the driver receives warnings even if this role normally hides them.
+	const enableWarnings = `SELECT set_config('client_min_messages', 'warning', true)
+		WHERE current_setting('client_min_messages') = 'error'`
+	if _, err := tx.ExecContext(ctx, enableWarnings); err != nil {
+		return err
+	}
+	var previous func(*pq.Error)
+	var warning *pq.Error
+	err := conn.Raw(func(raw any) error {
+		c := raw.(driver.Conn)
+		previous = pq.NoticeHandler(c)
+		pq.SetNoticeHandler(c, func(notice *pq.Error) {
+			if strings.HasPrefix(notice.SQLState(), "01") || notice.SQLState() == "57P01" {
+				warning = notice
+			}
+			if previous != nil {
+				previous(notice)
+			}
+		})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// Raw only fails before invoking this callback if the connection is already
+	// closed. Otherwise restore the original handler before releasing it to the pool.
+	defer conn.Raw(func(raw any) error {
+		pq.SetNoticeHandler(raw.(driver.Conn), previous)
+		return nil
+	})
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if warning != nil {
+		return fmt.Errorf("booking commit durability unconfirmed: %w", warning)
+	}
+	return nil
+}
+
 func acknowledgeAdmission(ctx context.Context, tx *sql.Tx, participantID, key, sessionID string) (Receipt, error) {
-	// A binding can be visible locally while its original commit is waiting on
-	// replication. Generate WAL even for an already terminal receipt, so this
-	// transaction obtains its own durability acknowledgment before returning it.
+	// After a canceled replication wait, a binding can be visible on the writer
+	// without a confirmed standby flush. Generate WAL even for a terminal receipt
+	// so this transaction obtains its own durability acknowledgment.
 	const query = `
 		WITH original AS (
 			SELECT id FROM public.requests

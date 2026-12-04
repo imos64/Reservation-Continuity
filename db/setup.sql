@@ -18,5 +18,12 @@ SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 1) AS apply_i
     INSERT INTO schema_migrations (version) VALUES (1);
 \endif
 
+SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 2) AS apply_participant_sessions
+\gset
+\if :apply_participant_sessions
+    \ir migrations/002_participant_sessions.sql
+    INSERT INTO schema_migrations (version) VALUES (2);
+\endif
+
 \ir fixtures/workshop.sql
 COMMIT;

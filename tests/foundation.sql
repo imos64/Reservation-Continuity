@@ -31,6 +31,8 @@ INSERT INTO allocation_jobs (request_id)
 SELECT id FROM requests WHERE participant_id = 'participant-b';
 INSERT INTO request_events (request_id, event_type, actor)
 SELECT id, 'admitted', 'participant-b' FROM requests WHERE participant_id = 'participant-b';
+INSERT INTO participant_sessions (token_digest, participant_id, expires_at)
+VALUES (decode(repeat('ab', 32), 'hex'), 'participant-b', '2030-06-16 00:00:00+00');
 CREATE TEMP TABLE original_receipts AS SELECT id, state FROM requests;
 COMMIT;
 
@@ -38,13 +40,17 @@ COMMIT;
 
 DO $$
 BEGIN
-    IF (SELECT count(*) FROM schema_migrations WHERE version = 1) <> 1
+    IF (SELECT count(*) FROM schema_migrations WHERE version IN (1, 2)) <> 2
        OR NOT EXISTS (SELECT FROM sessions WHERE id = 'workshop-42' AND remaining = 0)
        OR (SELECT count(*) FROM requests) <> 2
        OR EXISTS (SELECT id, state FROM original_receipts EXCEPT SELECT id, state FROM requests)
        OR (SELECT count(*) FROM allocation_jobs) <> 1
        OR (SELECT count(*) FROM request_events) <> 1 THEN
         RAISE EXCEPTION 'Second setup changed the migration, inventory, receipts, jobs, or history';
+    END IF;
+    IF NOT EXISTS (SELECT FROM participant_sessions WHERE token_digest = decode(repeat('ab', 32), 'hex')
+                   AND participant_id = 'participant-b' AND expires_at = '2030-06-16 00:00:00+00') THEN
+        RAISE EXCEPTION 'Second setup changed the participant session';
     END IF;
 
     -- Vary only one half of the uniqueness contract in each negative case.

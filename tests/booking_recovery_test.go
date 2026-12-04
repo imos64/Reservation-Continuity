@@ -78,11 +78,11 @@ func checkRecoveredCalls(t *testing.T, ctx context.Context, id string, calls ...
 	return id
 }
 
-func committedPendingID(t *testing.T, ctx context.Context, db *sql.DB, key string) string {
+func committedPendingID(t *testing.T, ctx context.Context, observer *sql.Conn, key string) string {
 	t.Helper()
 	var id string
 	var rows admissionRows
-	err := db.QueryRowContext(ctx, `SELECT r.id, (SELECT count(*) FROM requests),
+	err := observer.QueryRowContext(ctx, `SELECT r.id, (SELECT count(*) FROM requests),
 		(SELECT count(*) FROM allocation_jobs WHERE request_id = r.id AND next_attempt_at <= now()),
 		(SELECT count(*) FROM request_events WHERE request_id = r.id AND event_type = 'admitted'),
 		(SELECT count(*) FROM request_events), s.remaining
@@ -109,6 +109,13 @@ func TestBookingRecovery(t *testing.T) {
 		db, token, handler := setup(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		// Reserve this connection before the first POST so it cannot be the
+		// backend that commits the booking under observation.
+		observer, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer observer.Close()
 		api := httptest.NewServer(handler)
 		t.Cleanup(api.Close)
 		target, err := url.Parse(api.URL)
@@ -142,7 +149,7 @@ func TestBookingRecovery(t *testing.T) {
 		}
 		// The real API replied to the proxy; the downstream socket has received
 		// no headers. An independent SQL query must already see the entire booking.
-		id := committedPendingID(t, ctx, db, key)
+		id := committedPendingID(t, ctx, observer, key)
 		if original.StatusCode != http.StatusAccepted || original.Header.Get("Location") != "/v1/requests/"+id {
 			t.Fatalf("unexpected original response: %s, Location %q", original.Status, original.Header.Get("Location"))
 		}
@@ -176,7 +183,7 @@ func TestBookingRecovery(t *testing.T) {
 		}
 		close(release)
 		checkRecoveredCalls(t, ctx, id, a, b)
-		if committedPendingID(t, ctx, db, key) != id {
+		if committedPendingID(t, ctx, observer, key) != id {
 			t.Fatal("replay replaced the original receipt")
 		}
 	})
@@ -185,10 +192,15 @@ func TestBookingRecovery(t *testing.T) {
 		db, token, handler := setup(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		observer, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer observer.Close()
 		api := httptest.NewServer(handler)
 		t.Cleanup(api.Close)
 		// Hold the first INSERT at COMMIT while it still owns the unique key.
-		_, err := db.ExecContext(ctx, `CREATE FUNCTION hold_booking_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		_, err = db.ExecContext(ctx, `CREATE FUNCTION hold_booking_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN PERFORM pg_advisory_xact_lock(11, 1); RETURN NULL; END; $$;
 			CREATE CONSTRAINT TRIGGER hold_first_booking AFTER INSERT ON requests DEFERRABLE INITIALLY DEFERRED
 			FOR EACH ROW EXECUTE FUNCTION hold_booking_commit();`)
@@ -210,7 +222,7 @@ func TestBookingRecovery(t *testing.T) {
 		// losing transaction waits on the transaction ID of the blocked winner.
 		for {
 			var competing bool
-			err := db.QueryRowContext(ctx, `SELECT EXISTS (
+			err := observer.QueryRowContext(ctx, `SELECT EXISTS (
 				SELECT FROM pg_locks winner JOIN pg_locks loser ON winner.pid = ANY(pg_blocking_pids(loser.pid))
 				WHERE winner.locktype = 'advisory' AND NOT winner.granted AND $1 = ANY(pg_blocking_pids(winner.pid))
 				AND loser.locktype = 'transactionid' AND NOT loser.granted)`, gatePID).Scan(&competing)
@@ -225,7 +237,7 @@ func TestBookingRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := checkRecoveredCalls(t, ctx, "", a, b)
-		if stored := committedPendingID(t, ctx, db, key); stored != id {
+		if stored := committedPendingID(t, ctx, observer, key); stored != id {
 			t.Fatalf("clients received %s but PostgreSQL stored %s", id, stored)
 		}
 	})

@@ -127,7 +127,7 @@ Each call to the allocation queue claims at most one job. PostgreSQL selects job
 
 A temporary failure rolls back the handler's changes to a savepoint while the queue still holds the job lock. The queue stores only a stable diagnostic category such as `database_busy`, increments `failure_count`, and sets `next_attempt_at`. The delay starts at one second, doubles on successive failures, and caps at one minute. An unexpected handler error or cancellation before commit rolls back the transaction. If the commit outcome is uncertain, the caller must ignore the result and let the next poll check the database.
 
-With the disposable PostgreSQL server and `RC_TEST_DATABASE_URL` configured above, run the queue integration test. It uses separate connections to check that a locked job and a future-dated job are skipped. It also checks that a temporarily failed job is skipped during its first one-second delay and can be claimed when PostgreSQL reaches the original `next_attempt_at`.
+With the disposable PostgreSQL server and `RC_TEST_DATABASE_URL` configured above, run the queue integration test. It uses separate connections to check that a locked job and a future-dated job are skipped. It reclaims the same job once the first one-second delay expires on PostgreSQL's clock and checks that a job scheduled for a 60-second retry is skipped while it is still waiting.
 
 ```sh
 go test -tags=integration -count=1 -v ./tests -run '^TestAllocationQueue$'

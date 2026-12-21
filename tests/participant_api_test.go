@@ -26,6 +26,13 @@ import (
 
 func disposableDatabase(t *testing.T) *sql.DB {
 	t.Helper()
+	db, _ := disposableDatabaseWithURL(t)
+	return db
+}
+
+// Subprocess tests need the same disposable database as the parent test.
+func disposableDatabaseWithURL(t *testing.T) (*sql.DB, string) {
+	t.Helper()
 	controlURL, err := url.Parse(os.Getenv("RC_TEST_DATABASE_URL"))
 	if err != nil || (controlURL.Scheme != "postgres" && controlURL.Scheme != "postgresql") {
 		t.Fatal("set RC_TEST_DATABASE_URL to a local PostgreSQL control database URL")
@@ -92,7 +99,7 @@ func disposableDatabase(t *testing.T) *sql.DB {
 	if output, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("apply repository migrations: %v\n%s", err, output)
 	}
-	return db
+	return db, testURL.String()
 }
 
 func sessionToken(t *testing.T, db *sql.DB, participant string, hours int) string {

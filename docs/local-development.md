@@ -164,6 +164,36 @@ go test -tags=integration -count=1 -v ./tests -run '^TestAllocationDecision$'
 
 The test fills a two-seat workshop and checks that the next receipt is sold out. It also makes PostgreSQL reject a commit after observing the seat deduction, confirmed receipt, matching event, and removed job inside the transaction. An independent read then sees the original pending receipt, available seat, admission event, and queued job. A later worker call finishes that same receipt.
 
+## Verify the last seat and worker recovery
+
+Use the same disposable PostgreSQL server and `RC_TEST_DATABASE_URL` as the queue tests.
+
+```sh
+go test -tags=integration -count=1 -v ./tests -run '^TestAllocation(LastSeat|WorkerRecovery)
+
+On a local test server, connect to the maintenance database with a development role that can create databases. The test creates a separate disposable database to check migration replay, inventory preservation, and the reservation constraints.
+
+```sh
+psql -X --dbname=postgres --file=tests/foundation.sql
+```
+
+To stop the isolated server started above, use the same shell.
+
+```sh
+pg_ctl -D "$rc_pg_dir/data" -m fast -w stop
+```
+
+```
+
+The last-seat test starts two workers on separate connections with two pending bookings for one seat. It holds the workshop row until PostgreSQL reports both workers waiting. Either participant can win. The test checks that the two original receipts show one confirmation and one sold-out decision, each has one matching decision event, no seats remain and the queue is empty.
+
+The recovery test builds the worker executable and starts it against a fresh database for each interruption. The workshop has two seats so a second deduction would be visible. The test stops only the worker process it started.
+
+- **Before commit**, a test trigger pauses the job deletion after the seat, receipt and history have changed inside the transaction. The test kills the worker and waits for PostgreSQL to release the job. The original booking must still be pending with both seats available.
+- **After commit**, PostgreSQL sends a notification identifying the saved receipt. The test kills the worker on receipt of that notification and checks the confirmed booking before starting a replacement.
+
+In both cases a fresh worker runs with `-once`. The original receipt must be confirmed with one matching decision event, one seat remaining and no outstanding job.
+
 ## Run the database smoke test
 
 On a local test server, connect to the maintenance database with a development role that can create databases. The test creates a separate disposable database to check migration replay, inventory preservation, and the reservation constraints.

@@ -5,7 +5,15 @@ import { expect, test, type Page } from '@playwright/test'
 
 const run = promisify(execFile)
 const bin = process.env.RC_BIN_DIR
-if (!bin || !process.env.DATABASE_URL) throw new Error('Set RC_BIN_DIR and DATABASE_URL for a fresh browser test database.')
+const database = process.env.DATABASE_URL
+if (!bin || !database) throw new Error('Set RC_BIN_DIR and DATABASE_URL for a fresh browser test database.')
+const target = new URL(database)
+const loopback = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const api = new URL(process.env.RC_API_ORIGIN || 'http://127.0.0.1:8080')
+if (!loopback.has(api.hostname) || !loopback.has(target.hostname) ||
+    ['host', 'hostaddr', 'service', 'servicefile', 'dbname'].some(key => target.searchParams.has(key))) {
+  throw new Error('The browser tests require a disposable loopback API and database.')
+}
 
 async function signIn(page: Page, participant: string) {
   const { stdout } = await run(join(bin!, 'participant-session'), ['-participant', participant])
@@ -47,6 +55,7 @@ test('double-click, lose a committed reply, reload and recover in two browsers',
   await page.screenshot({ path: info.outputPath('selection-desktop.png') })
   await page.setViewportSize({ width: 390, height: 844 })
   await verifyLayout(page)
+  await expect(requestSeat(page)).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: info.outputPath('selection-mobile.png'), fullPage: true })
 
   const keys: string[] = []
@@ -72,6 +81,7 @@ test('double-click, lose a committed reply, reload and recover in two browsers',
   const retry = page.getByRole('button', { name: 'Check my request' })
   await expect(retry).toBeVisible()
   expect(keys).toHaveLength(1)
+  await page.screenshot({ path: info.outputPath('retry-mobile.png'), fullPage: true })
   await page.reload()
   await expect(retry).toBeVisible()
   await retry.click()
@@ -91,7 +101,10 @@ test('double-click, lose a committed reply, reload and recover in two browsers',
     await other.goto('/')
     expect(await other.evaluate(() => localStorage.length)).toBe(0)
     await other.getByRole('link', { name: 'My reservations' }).click()
-    await other.getByRole('link', { name: /Introduction to pottery/ }).click()
+    const entry = other.getByRole('link', { name: /Introduction to pottery/ })
+    await expect(entry).toBeVisible()
+    await other.screenshot({ path: info.outputPath('reservations-desktop.png') })
+    await entry.click()
     await expect(other.locator('code')).toHaveText(original)
     await expect(status(other)).toHaveText('Pending')
 
@@ -159,5 +172,49 @@ test('a signed-out browser and a stale tab cannot place bookings', async ({ page
   expect((await rejected).status()).toBe(412)
   await expect(page.getByRole('alert')).toContainText('Sign in again')
   await expect(requestSeat(page)).not.toBeVisible()
+  expect(problems).toEqual([])
+})
+
+test('blocked storage stops submission before the browser posts', async ({ page }) => {
+  const problems = monitor(page)
+  await signIn(page, 'participant-b')
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Storage denied', 'SecurityError') }
+  })
+  let posts = 0
+  page.on('request', request => { if (request.method() === 'POST') posts++ })
+  await page.goto('/')
+  await requestSeat(page).click()
+  await expect(page.getByRole('alert')).toContainText('No request was sent')
+  expect(posts).toBe(0)
+  expect(problems).toEqual([])
+})
+
+test('an unanswered attempt stays with the right account and workshop', async ({ page }) => {
+  const problems = monitor(page, ['503'])
+  await signIn(page, 'participant-b')
+  const keys: string[] = []
+  await page.route('**/v1/requests', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    keys.push(route.request().headers()['idempotency-key'])
+    await route.fulfill({ status: 503, headers: { 'Retry-After': '1' }, json: { error: 'temporary failure' } })
+  })
+  await page.goto('/')
+  await requestSeat(page).click()
+  const retry = page.getByRole('button', { name: 'Check my request' })
+  await expect(retry).toBeVisible()
+  await page.getByRole('button', { name: /Glazing techniques/ }).click()
+  await expect(retry).not.toBeVisible()
+  await signIn(page, 'participant-a')
+  await page.reload()
+  await expect(page.getByRole('button', { name: /Introduction to pottery/ })).toBeVisible()
+  await expect(retry).not.toBeVisible()
+  await signIn(page, 'participant-b')
+  await page.reload()
+  const repeated = page.waitForResponse(r => r.request().method() === 'POST')
+  await retry.click()
+  expect((await repeated).status()).toBe(503)
+  expect(keys[0]).toBeTruthy()
+  expect(keys).toEqual([keys[0], keys[0]])
   expect(problems).toEqual([])
 })

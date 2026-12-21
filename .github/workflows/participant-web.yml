@@ -58,7 +58,12 @@ jobs:
           "$RC_BIN_DIR/reservation-api" &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          curl -sS --retry 12 --retry-connrefused --retry-delay 1 -o /dev/null "$RC_API_ORIGIN/v1/sessions"
+          for attempt in {1..30}; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' "$RC_API_ORIGIN/v1/sessions" || true)"
+            if [[ "$status" == 401 ]]; then break; fi
+            sleep 0.5
+          done
+          test "$status" = 401
           npm test --prefix web
       - name: Save synthetic browser screenshots
         if: always()
@@ -69,9 +74,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Review initial desktop and mobile layout
-        if: success()
+        if: always()
         run: |
-          find web/test-results -name 'selection-*.png' | while read -r screen; do
+          find web/test-results -name '*.png' | while read -r screen; do
             echo "BEGIN_UI $(basename "$screen")"
             base64 -w 4096 "$screen"
             echo END_UI

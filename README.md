@@ -4,7 +4,7 @@ Reservation Continuity is an open-source, self-hosted reservation system maintai
 
 When two people request the last seat and a worker restarts mid-booking, each person should be able to reopen their original receipt and see what happened. Only one receipt can say **Confirmed**. An operator can trace both decisions without changing either booking.
 
-**Project status.** Participants can check workshop availability, submit a booking, and recover the original receipt by retrying with the same key. The Go API records the pending receipt, allocation job, and admission event together in PostgreSQL. The allocation worker confirms a seat when one is available and marks the receipt sold out when the workshop is full. It saves the seat count, receipt, and decision history and removes the job in one transaction. The React UI and three-node Kubernetes deployment with PostgreSQL failover are planned. [Try a booking](docs/local-development.md#submit-a-booking-and-recover-its-receipt) · [Run the allocation worker](docs/local-development.md#run-the-allocation-worker)
+**Project status.** Participants can check workshop availability, submit a booking, and recover the original receipt by retrying with the same key. The Go API records the pending receipt, allocation job, and admission event together in PostgreSQL. The allocation worker confirms a seat when one is available and marks the receipt sold out when the workshop is full. It saves the seat count, receipt, and decision history and removes the job in one transaction. The React client shows workshop availability, saves unanswered requests for retry and follows the original receipt to its final decision. The three-node Kubernetes deployment with PostgreSQL failover is planned. [Book in the browser](web/README.md) · [Try a booking](docs/local-development.md#submit-a-booking-and-recover-its-receipt) · [Run the allocation worker](docs/local-development.md#run-the-allocation-worker)
 
 [Documentation index](docs/README.md)
 
@@ -48,7 +48,7 @@ Node 3 follows node 2 and supplies the standby flush required to acknowledge new
 
 The React and TypeScript participant interface lists sessions, shows the most recently observed availability, and explains that a seat is allocated when the receipt becomes **Confirmed**. Before submitting, the browser saves an idempotency key for that signed-in participant and selection. Double-clicks and retries reuse it. A lost response presents **Check my request** and retries the original submission. **My reservations** recovers receipts on another device. The receipt shows the session, receipt ID, acceptance time, and current state (**Pending**, **Confirmed**, or **Sold out**).
 
-The operator interface shows pending count, age of the oldest pending request, jobs in backoff, and worker activity. Opening a receipt displays timestamped admission, allocation, and recovery events. An authorized operator can bring forward a pending job's next attempt after fixing its cause. Operators cannot award seats or edit a terminal outcome through this interface.
+The planned operator interface shows pending count, age of the oldest pending request, jobs in backoff, and worker activity. Opening a receipt displays timestamped admission, allocation, and recovery events. An authorized operator can bring forward a pending job's next attempt after fixing its cause. Operators cannot award seats or edit a terminal outcome through this interface.
 
 ## HTTP contract
 
@@ -68,6 +68,8 @@ Send one nonblank `Idempotency-Key` containing up to 255 printable ASCII charact
 A replay from the same participant with the same key and decoded `session_id` returns the original receipt and its location. The status is `202` while pending and `200` once the receipt is confirmed or sold out. Reusing a key for a different workshop returns `409`. A second key for the same participant and workshop returns `409` with the existing receipt location. A new booking for an unknown workshop returns `404`.
 
 If the reply is lost, retry with the original key and workshop. The first transaction may already have committed. A `503` response includes `Retry-After`. Once the database is available, a matching retry recovers the original receipt if the first transaction committed, or creates it if the transaction rolled back.
+
+Authenticated responses include `Reservation-Scope`, a stable participant-specific namespace for browser storage. It grants no access. A client may send `If-Reservation-Scope` to prevent a stale tab from acting for a different signed-in participant. A mismatch returns `412` before the API reads or admits a booking. Existing clients can omit this header.
 
 ### Planned operator routes
 

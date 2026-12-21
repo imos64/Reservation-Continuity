@@ -13,6 +13,8 @@ The [system overview](architecture/system-overview.svg) shows how a booking move
 
 [Set up the local PostgreSQL database](local-development.md) to create a one-seat workshop and two synthetic participants.
 
+[Run the React client and Chromium checks](../web/README.md) to book a workshop, recover a receipt on a second device and verify the last-seat race.
+
 ## Engineering reference
 
 - [HTTP API](../README.md#http-contract) covers endpoints, receipt states, idempotency keys, and retry behavior.

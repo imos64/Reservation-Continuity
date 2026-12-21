@@ -1,0 +1,75 @@
+name: Participant browser checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  participant-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres-test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the participant UI
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-fund
+          npm run build
+      - name: Install Chromium on the hosted runner
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Run browser bookings against the API, worker and PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: postgres-test
+          RC_HTTP_ADDR: 127.0.0.1:19091
+        run: |
+          set -euo pipefail
+          createdb participant_browser
+          export DATABASE_URL="postgresql://$PGHOST:$PGPORT/participant_browser?sslmode=disable"
+          export RC_API_ORIGIN="http://$RC_HTTP_ADDR"
+          export RC_BIN_DIR="$RUNNER_TEMP/booking"
+          psql -X --dbname="$DATABASE_URL" --file=db/setup.sql
+          psql -X --dbname="$DATABASE_URL" --file=web/tests/workshop.sql
+          mkdir -p "$RC_BIN_DIR"
+          go build -o "$RC_BIN_DIR/" ./cmd/...
+          "$RC_BIN_DIR/reservation-api" &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' "$RC_API_ORIGIN/v1/sessions" || true)"
+            if [[ "$status" == 401 ]]; then break; fi
+            sleep 0.5
+          done
+          test "$status" = 401
+          npm test --prefix web
+      - name: Save synthetic browser screenshots
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: participant-screens
+          path: web/test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7

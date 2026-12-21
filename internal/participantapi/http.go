@@ -2,6 +2,8 @@ package participantapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -71,6 +73,17 @@ func NewHandler(store Store) http.Handler {
 			unavailable(w)
 			return
 		}
+
+		// Scope browser retries to the verified participant across sessions.
+		// The scope is a storage namespace, never a credential. A tab left
+		// open during an account change must not book for the new participant.
+		digest := sha256.Sum256([]byte("reservation-web:v1:" + participantID))
+		scope := base64.RawURLEncoding.EncodeToString(digest[:])
+		if expected := r.Header.Get("If-Reservation-Scope"); expected != "" && expected != scope {
+			writeError(w, http.StatusPreconditionFailed, "participant changed")
+			return
+		}
+		w.Header().Set("Reservation-Scope", scope)
 
 		if booking {
 			admitBooking(ctx, w, r, store, participantID)

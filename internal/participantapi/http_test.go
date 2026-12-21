@@ -156,3 +156,32 @@ func TestEmptyListsAndDatabaseFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserScopeFollowsTheVerifiedParticipant(t *testing.T) {
+	store := &fakeStore{participant: "participant-a"}
+	token := validTestToken()
+	getScope := func() string {
+		return readWithCookies(t, store, "/v1/sessions", token).Header().Get("Reservation-Scope")
+	}
+	a := getScope()
+	if a == "" || a == token || a == store.participant || a != getScope() {
+		t.Fatal("expected a stable browser namespace separate from the cookie and participant ID")
+	}
+	if scope := readWithCookies(t, store, "/v1/sessions").Header().Get("Reservation-Scope"); scope != "" {
+		t.Fatal("anonymous request received a participant scope")
+	}
+
+	store.participant = "participant-b"
+	if b := getScope(); b == "" || a == b {
+		t.Fatal("participants must have separate browser namespaces")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/requests", strings.NewReader(`{"session_id":"workshop-42"}`))
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+	req.Header.Set("If-Reservation-Scope", a)
+	req.Header.Set("Idempotency-Key", "first-browser-key")
+	out := httptest.NewRecorder()
+	NewHandler(store).ServeHTTP(out, req)
+	if out.Code != http.StatusPreconditionFailed || len(store.admitCalls) != 0 {
+		t.Fatalf("stale tab reached admission: status=%d calls=%d", out.Code, len(store.admitCalls))
+	}
+}

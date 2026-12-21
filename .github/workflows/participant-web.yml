@@ -15,11 +15,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Resolve browser dependencies for the initial lockfile
+      - name: Build the participant UI
         working-directory: web
         run: |
-          npm install --package-lock-only --ignore-scripts --no-fund
           npm ci --ignore-scripts --no-fund
-          echo 'BEGIN WEB LOCKFILE'
-          cat package-lock.json
-          echo 'END WEB LOCKFILE'
+          npm run build

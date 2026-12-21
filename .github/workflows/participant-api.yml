@@ -1,4 +1,4 @@
-name: Reservation API and allocation queue checks
+name: Reservation API and allocation worker checks
 
 on: pull_request
 
@@ -31,13 +31,13 @@ jobs:
           go mod verify
           go vet ./...
           go test -count=1 ./...
-      - name: Run database, API, and allocation queue integration tests
+      - name: Run database, API, and allocation worker integration tests
         env:
           RC_TEST_DATABASE_URL: postgres://postgres:postgres-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
         run: |
           psql -X --dbname="$RC_TEST_DATABASE_URL" --file=tests/foundation.sql
           go test -tags=integration -count=1 -v ./tests
-      - name: Exercise the session issuer and running API
+      - name: Book and read back decisions through the running API and worker
         env:
           PGHOST: 127.0.0.1
           PGPORT: ${{ job.services.postgres.ports[5432] }}
@@ -64,3 +64,22 @@ jobs:
           }
           receipt_id="$(book | jq -er 'select(.state == "pending") | .id')"
           book | jq -e --arg id "$receipt_id" '.id == $id and .state == "pending"'
+          go build -o "$RUNNER_TEMP/allocation-worker" ./cmd/allocation-worker
+          "$RUNNER_TEMP/allocation-worker" -once
+          book | jq -e --arg id "$receipt_id" '.id == $id and .state == "confirmed"'
+          curl --silent --show-error --fail --cookie "$cookie" "$endpoint" |
+            jq -e 'any(.[]; .id == "workshop-42" and .remaining == 0)'
+
+          cookie="$(go run ./cmd/participant-session -participant participant-b)"
+          second_id="$(book | jq -er 'select(.state == "pending") | .id')"
+          test "$second_id" != "$receipt_id"
+          "$RUNNER_TEMP/allocation-worker" &
+          worker_pid=$!
+          trap 'kill "$server_pid" "$worker_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            state="$(curl --silent --show-error --fail --cookie "$cookie" \
+              "http://$RC_HTTP_ADDR/v1/requests/$second_id" | jq -er '.state')"
+            if [[ "$state" != pending ]]; then break; fi
+            sleep 0.5
+          done
+          test "$state" = sold_out

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 
 const run = promisify(execFile)
 const bin = process.env.RC_BIN_DIR
@@ -43,7 +43,7 @@ async function verifyLayout(page: Page) {
 }
 
 test('double-click, lose a committed reply, reload and recover in two browsers', async ({ page, browser }, info) => {
-  const problems = monitor(page, ['ERR_FAILED'])
+  const problems = monitor(page, ['ERR_FAILED', '503'])
   await signIn(page, 'participant-a')
   await page.setViewportSize({ width: 1488, height: 1058 })
   await page.goto('/')
@@ -84,12 +84,27 @@ test('double-click, lose a committed reply, reload and recover in two browsers',
   await page.screenshot({ path: info.outputPath('retry-mobile.png'), fullPage: true })
   await page.reload()
   await expect(retry).toBeVisible()
+  // The replay returns the pending receipt. Keep it visible even if
+  // the first poll fails and the workshop list is unavailable.
+  const unavailable = (route: Route) => route.fulfill({
+    status: 503, json: { error: 'temporary failure' },
+  })
+  await page.route('**/v1/sessions', unavailable)
+  await page.route('**/v1/requests/*', unavailable)
   await retry.click()
+  await expect(page.getByRole('alert')).toContainText('Checking again shortly')
   await expect(status(page)).toHaveText('Pending')
+  await page.screenshot({ path: info.outputPath('pending-offline-mobile.png'), fullPage: true })
+  await page.unroute('**/v1/sessions', unavailable)
+  await page.unroute('**/v1/requests/*', unavailable)
   expect(keys).toEqual([keys[0], keys[0]])
   await expect(page.locator('code')).toHaveText(original)
   await expect(page.getByText('Accepted', { exact: true })).toBeVisible()
   await expect(page.locator('dd time')).toHaveAttribute('datetime', /T/)
+  await page.goBack()
+  await expect(page.getByRole('link', { name: 'View receipt' })).toBeVisible()
+  await page.goForward()
+  await expect(status(page)).toHaveText('Pending')
   await page.reload()
   await expect(status(page)).toHaveText('Pending')
   await verifyLayout(page)

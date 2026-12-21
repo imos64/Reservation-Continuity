@@ -31,12 +31,13 @@ const explanation = {
   sold_out: 'No seats remained when your request was processed.',
 }
 
-export function ReceiptView({ id, account, onSessionChange }: {
+export function ReceiptView({ id, initial, account, onSessionChange }: {
+  initial?: Receipt
   id: string
   account: Account
   onSessionChange: () => void
 }) {
-  const [receipt, setReceipt] = useState<Receipt | undefined>(() => account.receipts.find(r => r.id === id))
+  const [receipt, setReceipt] = useState<Receipt | undefined>(() => initial ?? account.receipts.find(r => r.id === id))
   const [error, setError] = useState('')
 
   useEffect(() => {

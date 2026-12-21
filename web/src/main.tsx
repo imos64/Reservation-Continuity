@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { loadAccount, sessionChanged } from './api'
-import type { Account } from './api'
+import type { Account, Receipt } from './api'
 import { Workshops } from './Workshops'
 import { ReceiptView, Reservations } from './Reservations'
 import { Icon, receiptLink } from './shared'
 import './styles.css'
 
 function App() {
-  const [route, setRoute] = useState(window.location.hash)
-  const [revision, setRevision] = useState(0)
+  const [page, setPage] = useState<{ hash: string; receipt?: Receipt }>({ hash: window.location.hash })
+  const route = page.hash
   const [account, setAccount] = useState<Account>()
   const [error, setError] = useState('')
   const receiptID = route.match(/^#receipt\/([0-9a-f-]{36})$/i)?.[1]
@@ -19,11 +19,19 @@ function App() {
     setAccount(undefined)
     setError('Sign in again to view your workshops and reservations.')
   }, [])
-  const refresh = () => setRevision(v => v + 1)
+  const refresh = () => setPage({ hash: window.location.hash })
+
+  function openReceipt(receipt: Receipt) {
+    if (window.location.hash !== route) return
+    const hash = receiptLink(receipt.id)
+    window.history.pushState(null, '', hash)
+    setPage({ hash, receipt })
+    window.scrollTo(0, 0)
+  }
 
   useEffect(() => {
     function navigate() {
-      setRoute(window.location.hash)
+      setPage({ hash: window.location.hash })
       setAccount(undefined)
       window.scrollTo(0, 0)
     }
@@ -32,8 +40,11 @@ function App() {
   }, [])
 
   useEffect(() => {
-    const controller = new AbortController()
     setError('')
+    // A successful POST already returned the receipt. Show it even if the
+    // next read fails. Direct links and reloads verify the session afresh.
+    if (page.receipt) return
+    const controller = new AbortController()
     loadAccount(controller.signal).then(result => {
       if (!controller.signal.aborted) setAccount(result)
     }).catch(err => {
@@ -42,7 +53,7 @@ function App() {
       setError('We couldn’t load the latest booking information.')
     })
     return () => controller.abort()
-  }, [route, revision, onSessionChange])
+  }, [page, onSessionChange])
 
   return (
     <>
@@ -59,11 +70,11 @@ function App() {
         {error && <p role="alert">{error} <button onClick={refresh}>Try again</button></p>}
         {!account && !error && <p role="status">Loading…</p>}
         {account && (receiptID
-          ? <ReceiptView account={account} id={receiptID} onSessionChange={onSessionChange} />
+          ? <ReceiptView initial={page.receipt} account={account} id={receiptID} onSessionChange={onSessionChange} />
           : history
             ? <Reservations account={account} />
             : <Workshops key={account.scope} account={account} refresh={refresh}
-                onReceipt={receipt => { window.location.hash = receiptLink(receipt.id) }}
+                onReceipt={openReceipt}
                 onSessionChange={onSessionChange} />
         )}
       </main>

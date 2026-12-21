@@ -74,7 +74,7 @@ function Selection({ workshop, account, onReceipt, onSessionChange }: {
       <p className="hint" role="status">
         <Icon name="info" />
         {retry
-          ? 'Your request may have reached us. Check it with the original request key.'
+          ? 'We didn’t get a reply. Check again to find your original receipt.'
           : 'Your seat is secured only when your receipt says Confirmed.'}
       </p>
       {message && <p role="alert">{message}</p>}
